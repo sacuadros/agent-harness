@@ -1,5 +1,5 @@
 # Copies the harness replaced. `install` moves them to the backup folder; `check` flags them if they return.
-# VS Code Copilot: gentle-ai and pre-harness instruction files, replaced by agent-harness.instructions.md.
+# VS Code Copilot: gentle-ai and pre-harness instruction files, replaced by ~/.copilot/copilot-instructions.md.
 Library/Application Support/Code/User/prompts/gentle-ai.instructions.md
 Library/Application Support/Code/User/prompts/engram.instructions.md
 Library/Application Support/Code/User/prompts/codegraph.instructions.md

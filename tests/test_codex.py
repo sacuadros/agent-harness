@@ -91,7 +91,7 @@ class CodexOnly(unittest.TestCase):
                 output = configure(self.home).decode()
                 parsed = tomllib.loads(output)
                 self.assertEqual(parsed['mcp_servers']['engram']['env_vars'], ['PATH', 'ENGRAM_CLOUD_TOKEN'])
-                self.assertIn('ENGRAM_CLOUD_TOKEN', parsed['shell_environment_policy']['exclude'])
+                self.assertEqual(parsed['shell_environment_policy']['filters'], {'ENGRAM_CLOUD_TOKEN': 'exclude'})
                 self.assertEqual(parsed['model'], 'mine')
                 self.assertTrue(output.startswith('# preserve me\n'))
                 config.write_text(output, encoding='utf-8')

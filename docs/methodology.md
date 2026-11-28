@@ -126,10 +126,11 @@ flowchart LR
 
 ## Skills that left
 
-The harness no longer installs `performance-marketing-senior`, `seo-copy-senior`, `brand-graphic-design`, and `chained-pr`. `install` moves the installed copies to the backup folder.
+The harness no longer installs `performance-marketing-senior`, `seo-copy-senior`, `brand-graphic-design`, `chained-pr`, and `cognitive-doc-design`. `install` moves the installed copies to the backup folder.
 
 - The first three are not part of building software, and every installed skill adds its description to the context of every session. `seo-copy-senior` was in use, so it was tested before staying out: the same SEO task, with and without the skill, on two models. Without it, neither model invented traffic figures, search volumes or a testimonial, which were the things the skill forbade. What the skill added was a delivery format and a habit of checking the primary source.
 - `chained-pr` had no use in any of the three agents and no instruction called it. `work-unit-commits` still explains when a change should be split into chained pull requests.
+- `cognitive-doc-design` had no instruction calling it either, and its description was already hidden in Claude Code (`name-only` in `skillOverrides`), so in Codex and Copilot it only cost context.
 
 ## Skills that call each other
 

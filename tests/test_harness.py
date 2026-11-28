@@ -23,7 +23,7 @@ MANAGED_SKILLS = {
     'backlog', 'story', 'pair', 'dependency-safety',
     'promote-project-convention', 'secure-development',
     'software-architecture', 'unslop', 'work-unit-commits',
-    'cognitive-doc-design', 'systematic-debugging', 'verification-ladders', 'pr-description',
+    'systematic-debugging', 'verification-ladders', 'pr-description',
 }
 
 
@@ -656,6 +656,12 @@ class Subagents(unittest.TestCase):
         settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
         self.assertEqual(settings['env']['CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH'], '1')
 
+    def test_only_test_runner_starts_without_claude_md(self):
+        # It takes everything from the delegation prompt; the other two need the rules they review or apply.
+        for name in self.NAMES:
+            head = (self.home / f'.claude/agents/{name}.md').read_text(encoding='utf-8').split('\n---\n')[0]
+            self.assertEqual('\nomitClaudeMd: true' in head, name == 'test-runner', name)
+
 
 class Hooks(unittest.TestCase):
     SCRIPTS = ('harness_guards.py', 'enforce_memory_graph.py', 'engram_auto_enroll.py')
@@ -1221,8 +1227,7 @@ class Copilot(unittest.TestCase):
         self.assertFalse(migrated.exists())
         self.assertEqual((self.home / '.copilot' / 'copilot-instructions.md').read_text(encoding='utf-8'),
                          harness('render', 'copilot'))
-        local = (prompts / 'agent-harness.instructions.md').read_text(encoding='utf-8')
-        self.assertTrue(local.startswith("---\napplyTo: '**'\n"))
+        self.assertFalse((prompts / 'agent-harness.instructions.md').exists())  # the Copilot harness reads ~/.copilot
         self.assertFalse((prompts / 'gentle-ai.instructions.md').exists())
         self.assertTrue((prompts / 'sonar-fix.prompt.md').exists())
         agent = (self.home / '.copilot' / 'agents' / 'test-runner.agent.md').read_text(encoding='utf-8')
@@ -1269,13 +1274,17 @@ class NewPC(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('skipped zstd cases', result.stdout)
 
-    def test_linux_and_windows_vscode_profiles_get_the_prompt_file(self):
-        for profile in ('.config/Code/User', 'AppData/Roaming/Code/User'):
+    def test_installed_vscode_profile_copy_is_retired(self):
+        for profile in ('Library/Application Support/Code/User', '.config/Code/User', 'AppData/Roaming/Code/User'):
             home = Path(tempfile.mkdtemp())
             (home / '.copilot').mkdir()
-            (home / profile).mkdir(parents=True)  # no prompts folder yet: VS Code creates it lazily
+            rel = f'{profile}/prompts/agent-harness.instructions.md'
+            (home / rel).parent.mkdir(parents=True)
+            (home / rel).write_text('old\n', encoding='utf-8', newline='\n')
+            (home / '.agent-harness').mkdir()
+            (home / '.agent-harness' / 'installed.json').write_text(json.dumps([rel]), encoding='utf-8', newline='\n')
             harness('install', '--home', str(home))
-            self.assertTrue((home / profile / 'prompts' / 'agent-harness.instructions.md').is_file(), profile)
+            self.assertFalse((home / rel).exists(), profile)
 
     def test_readme_commands_and_paths_exist(self):
         readme = (REPO / 'README.md').read_text(encoding='utf-8')
@@ -1697,6 +1706,15 @@ class Doctor(unittest.TestCase):
         self.assertIn('Copilot hook execution unverified', out)
         self.assertIn('disposable Copilot session', out)
 
+    def test_codex_legacy_sandbox_mode_is_reported_on_a_pc_that_opted_in(self):
+        config = self.home / '.codex' / 'config.toml'
+        config.parent.mkdir(parents=True)
+        config.write_text('sandbox_mode = "workspace-write"\n', encoding='utf-8', newline='\n')
+        harness('install', '--home', str(self.home), '--agents', 'codex')
+        self.assertNotIn('sandbox_mode', self.doctor())
+        (self.home / '.agent-harness' / 'config.toml').write_text('sandbox = true\n', encoding='utf-8', newline='\n')
+        self.assertIn(f'sandbox_mode in {config} keeps the harness credential profile off', self.doctor())
+
     def test_copilot_sandbox_is_reported_on_a_pc_that_opted_in(self):
         # VS Code's settings.json is JSONC the harness never rewrites, so doctor names the lines to add.
         user = self.home / '.config' / 'Code' / 'User'
@@ -1944,6 +1962,94 @@ class Secrets(unittest.TestCase):
         self.assertEqual([f['path'] for f in sandbox['credentials']['files']].count('~/.ssh'), 1)
         self.assertIn({'path': '~/.aws', 'mode': 'deny'}, sandbox['credentials']['files'])
 
+    CODEX_DENIED = {'~/.aws': 'deny', '~/.gnupg': 'deny', '~/.netrc': 'deny', '~/.ssh': {
+        'id_rsa': 'deny', 'id_ed25519': 'deny', 'id_ecdsa': 'deny', 'id_dsa': 'deny', '*.pem': 'deny', '*_key': 'deny'}}
+
+    def codex_config(self, text):
+        config = self.home / '.codex' / 'config.toml'
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(text, encoding='utf-8', newline='\n')
+        return config
+
+    def test_codex_gets_the_credential_profile_on_a_pc_that_opts_in(self):
+        config = self.codex_config('model = "x"\n\n[agents]\nenabled = true\n')
+        self.opt_in_to_sandbox()
+        harness('install', '--home', str(self.home))
+        data = tomllib.loads(config.read_text(encoding='utf-8'))
+        self.assertEqual(data['default_permissions'], 'harness')
+        self.assertEqual(data['permissions']['harness']['extends'], ':workspace')
+        self.assertEqual(data['permissions']['harness']['filesystem'], self.CODEX_DENIED)
+        self.assertNotIn('network', data['permissions']['harness'])
+        self.assertEqual(data['agents'], {'enabled': True})
+        self.assertIn('no changes', harness('install', '--home', str(self.home)))
+
+    def test_codex_profile_already_in_place_is_left_alone(self):
+        before = ('default_permissions = "harness"\nmodel = "x"\n\n'
+                  '[permissions.harness]\ndescription = "Workspace writes with credential stores denied (agent-harness)."\n'
+                  'extends = ":workspace"\n\n[permissions.harness.filesystem]\n'
+                  '"~/.aws" = "deny"\n"~/.gnupg" = "deny"\n"~/.netrc" = "deny"\n\n'
+                  '# Private keys only.\n[permissions.harness.filesystem."~/.ssh"]\n'
+                  '"id_rsa" = "deny"\n"id_ed25519" = "deny"\n"id_ecdsa" = "deny"\n"id_dsa" = "deny"\n'
+                  '"*.pem" = "deny"\n"*_key" = "deny"\n\n[permissions.harness.network]\nenabled = true\n')
+        config = self.codex_config(before)
+        self.opt_in_to_sandbox()
+        harness('install', '--home', str(self.home))
+        self.assertEqual(config.read_text(encoding='utf-8'), before)
+
+    def test_codex_legacy_sandbox_mode_gets_no_profile(self):
+        before = 'model = "x"\nsandbox_mode = "workspace-write"\n'
+        config = self.codex_config(before)
+        self.opt_in_to_sandbox()
+        harness('install', '--home', str(self.home))
+        self.assertNotIn('permissions', tomllib.loads(config.read_text(encoding='utf-8')))
+
+    def test_codex_profile_selector_goes_before_the_first_real_table(self):
+        # A line inside a multi-line string that starts with `[` is not a table header.
+        before = 'developer_instructions = """\n[important] be nice\n"""\n\n[agents]\nx = 1\n'
+        config = self.codex_config(before)
+        self.opt_in_to_sandbox()
+        harness('install', '--home', str(self.home))
+        data = tomllib.loads(config.read_text(encoding='utf-8'))
+        self.assertEqual(data['developer_instructions'], '[important] be nice\n')
+        self.assertEqual(data['default_permissions'], 'harness')
+        self.assertIn('no changes', harness('install', '--home', str(self.home)))
+
+    def test_codex_profile_keeps_a_stricter_parent(self):
+        config = self.codex_config('[permissions.harness]\nextends = ":read-only"\n')
+        self.opt_in_to_sandbox()
+        harness('install', '--home', str(self.home))
+        self.assertEqual(tomllib.loads(config.read_text(encoding='utf-8'))['permissions']['harness']['extends'], ':read-only')
+
+    def test_codex_inline_profile_still_gets_the_token_excluded(self):
+        config = self.codex_config('[permissions]\nharness = { extends = ":workspace" }\n\n'
+                                   '[mcp_servers.engram]\ncommand = "engram"\n')
+        self.opt_in_to_sandbox()
+        harness('install', '--home', str(self.home))
+        data = tomllib.loads(config.read_text(encoding='utf-8'))
+        self.assertEqual(data['shell_environment_policy']['filters'], {'ENGRAM_CLOUD_TOKEN': 'exclude'})
+        self.assertEqual(data['permissions'], {'harness': {'extends': ':workspace'}})
+
+    def test_codex_filters_match_names_ignoring_case(self):
+        # Codex matches filter patterns case-insensitively and rejects keys that differ only in case.
+        before = ('[mcp_servers.engram]\ncommand = "engram"\nenv_vars = ["ENGRAM_CLOUD_TOKEN"]\n\n'
+                  '[shell_environment_policy.filters]\nengram_cloud_token = "exclude"\n')
+        config = self.codex_config(before)
+        harness('install', '--home', str(self.home))
+        self.assertEqual(config.read_text(encoding='utf-8'), before)
+
+    def test_codex_name_in_both_legacy_arrays_stays_excluded(self):
+        # Legacy Codex withholds a name listed in both arrays; filters must keep it out too.
+        config = self.codex_config('[mcp_servers.engram]\ncommand = "engram"\n\n[shell_environment_policy]\n'
+                                   'exclude = ["FOO_SECRET"]\ninclude_only = ["FOO_SECRET", "PATH"]\n')
+        harness('install', '--home', str(self.home))
+        self.assertEqual(tomllib.loads(config.read_text(encoding='utf-8'))['shell_environment_policy']['filters'],
+                         {'FOO_SECRET': 'exclude', 'PATH': 'include', 'ENGRAM_CLOUD_TOKEN': 'exclude'})
+
+    def test_codex_gets_no_profile_without_the_opt_in(self):
+        config = self.codex_config('model = "x"\n')
+        harness('install', '--home', str(self.home))
+        self.assertNotIn('permissions', tomllib.loads(config.read_text(encoding='utf-8')))
+
     def test_check_flags_literal_secrets_without_printing_them(self):
         harness('install', '--home', str(self.home))
         settings = self.home / '.claude' / 'settings.json'
@@ -1987,7 +2093,9 @@ class Secrets(unittest.TestCase):
                 config.write_text(engram + policy, encoding='utf-8', newline='\n')
                 harness('install', '--home', str(self.home))
                 data = tomllib.loads(config.read_text(encoding='utf-8'))
-                self.assertEqual(data['shell_environment_policy']['exclude'], ['ENGRAM_CLOUD_TOKEN'])
+                # `filters` merges by pattern across config layers; a legacy `exclude` list in another layer replaces it.
+                self.assertEqual(data['shell_environment_policy']['filters'], {'ENGRAM_CLOUD_TOKEN': 'exclude'})
+                self.assertNotIn('exclude', data['shell_environment_policy'])
                 self.assertEqual(data['mcp_servers']['engram']['env_vars'], ['ENGRAM_CLOUD_TOKEN'])
                 if policy:
                     self.assertEqual((data['shell_environment_policy']['inherit'],
@@ -2000,21 +2108,26 @@ class Secrets(unittest.TestCase):
         config.parent.mkdir(parents=True)
         engram = '[mcp_servers.engram]\ncommand = "engram"\n'
         for policy, edited in (('\n[shell_environment_policy]\nexclude = [\n  "AWS_*",\n]\n', True),
+                               ('\n[shell_environment_policy]\ninclude_only = ["PATH"]\n', True),
                                ('\n[shell_environment_policy] # mine\ninherit = "all"\n', True),
                                ('\n[shell_environment_policy]\nexclude = "a"\n', True),
-                               ('shell_environment_policy.inherit = "all"\n', False),
+                               ('shell_environment_policy.inherit = "all"\n', True),  # a [..filters] sub-table is valid here
                                ('shell_environment_policy = "x"\n', False)):
             with self.subTest(policy=policy):
-                text = policy + engram if not edited else engram + policy
+                text = policy + engram if policy.startswith('shell') else engram + policy
                 config.write_text(text, encoding='utf-8', newline='\n')
                 harness('install', '--home', str(self.home))
                 data = tomllib.loads(config.read_text(encoding='utf-8'))
                 self.assertEqual(data['mcp_servers']['engram']['env_vars'], ['ENGRAM_CLOUD_TOKEN'])
                 policy_value = data['shell_environment_policy']
-                exclude = policy_value.get('exclude', []) if isinstance(policy_value, dict) else []
-                self.assertEqual('ENGRAM_CLOUD_TOKEN' in exclude, edited)
+                filters = policy_value.get('filters', {}) if isinstance(policy_value, dict) else {}
+                self.assertEqual(filters.get('ENGRAM_CLOUD_TOKEN') == 'exclude', edited)
+                if edited:  # the legacy arrays move into `filters`; Codex rejects a mix of both
+                    self.assertFalse({'exclude', 'include_only'} & set(policy_value))
                 if 'AWS_*' in policy:
-                    self.assertEqual(exclude, ['AWS_*', 'ENGRAM_CLOUD_TOKEN'])
+                    self.assertEqual(filters, {'AWS_*': 'exclude', 'ENGRAM_CLOUD_TOKEN': 'exclude'})
+                if 'PATH' in policy:
+                    self.assertEqual(filters, {'PATH': 'include', 'ENGRAM_CLOUD_TOKEN': 'exclude'})
                 doctor = run('doctor', '--home', str(self.home)).stdout
                 self.assertEqual('Codex shell commands inherit ENGRAM_CLOUD_TOKEN' in doctor, not edited)
 
@@ -2032,44 +2145,24 @@ class Plugins(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
 
-    def test_superpowers_disabled_other_plugins_untouched(self):
+    def test_install_leaves_plugin_switches_alone(self):
         settings = self.home / '.claude' / 'settings.json'
         settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({'enabledPlugins': {
-            'superpowers@claude-plugins-official': True, 'engram@engram': True}}), encoding='utf-8', newline='\n')
+        plugins = {'superpowers@claude-plugins-official': True, 'engram@engram': True}
+        settings.write_text(json.dumps({'enabledPlugins': plugins}), encoding='utf-8', newline='\n')
+        config = self.home / '.codex' / 'config.toml'
+        config.parent.mkdir(parents=True)
+        before = 'model = "x"\n\n[plugins."superpowers@openai-curated"]\nenabled = true\n'
+        config.write_text(before, encoding='utf-8', newline='\n')
         harness('install', '--home', str(self.home))
-        self.assertEqual(json.loads(settings.read_text(encoding='utf-8'))['enabledPlugins'], {
-            'superpowers@claude-plugins-official': False, 'engram@engram': True})
+        self.assertEqual(json.loads(settings.read_text(encoding='utf-8'))['enabledPlugins'], plugins)
+        self.assertEqual(config.read_text(encoding='utf-8'), before)
 
     def test_systematic_debugging_is_a_harness_skill(self):
         harness('install', '--home', str(self.home))
         for agent_dir in ('.claude', '.agents'):
             self.assertTrue((self.home / agent_dir / 'skills' / 'systematic-debugging' / 'SKILL.md').is_file())
         self.assertIn('core/skills/systematic-debugging', (REPO / 'NOTICE').read_text(encoding='utf-8'))
-
-    def test_check_flags_reenabled_superpowers(self):
-        harness('install', '--home', str(self.home))
-        settings = self.home / '.claude' / 'settings.json'
-        data = json.loads(settings.read_text(encoding='utf-8'))
-        data['enabledPlugins']['superpowers@claude-plugins-official'] = True
-        settings.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8', newline='\n')
-        result = run('check', '--home', str(self.home))
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(f'drift: {settings}', result.stdout)
-
-    def test_instructions_do_not_name_superpowers(self):
-        for agent in ('claude', 'codex'):
-            self.assertNotIn('Superpowers', harness('render', agent))
-
-    def test_codex_config_changes_one_line(self):
-        config = self.home / '.codex' / 'config.toml'
-        config.parent.mkdir(parents=True)
-        before = ('model = "x"\n\n[plugins."superpowers@openai-curated"]\nenabled = true\n\n'
-                  '[plugins."other@x"]\nenabled = true\n')
-        config.write_text(before, encoding='utf-8', newline='\n')
-        harness('install', '--home', str(self.home))
-        self.assertEqual(config.read_text(encoding='utf-8'), before.replace('curated"]\nenabled = true', 'curated"]\nenabled = false'))
-        self.assertIn('no changes', harness('install', '--home', str(self.home)))
 
     def test_codex_config_without_the_plugin_is_left_alone(self):
         config = self.home / '.codex' / 'config.toml'

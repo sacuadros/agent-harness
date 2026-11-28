@@ -36,3 +36,23 @@ excluded_commands = ["git fetch *", "git pull *", "git push *"]
 remove_env = ["ENGRAM_CLOUD_TOKEN"]
 # Codex gives stdio MCP servers a minimal environment; these variables are passed through by name.
 pass_env = { engram = ["ENGRAM_CLOUD_TOKEN"] }
+
+# Permission profile written as `default_permissions = "harness"` on a PC with `sandbox = true`, unless the
+# Codex config already uses the legacy `sandbox_mode` or names another profile.
+[codex.profile]
+description = "Workspace writes with credential stores denied (agent-harness)."
+extends = ":workspace"
+
+[codex.profile.filesystem]
+"~/.aws" = "deny"
+"~/.gnupg" = "deny"
+"~/.netrc" = "deny"
+
+# Private keys only: config, known_hosts and public keys stay readable, so git over SSH keeps working.
+[codex.profile.filesystem."~/.ssh"]
+"id_rsa" = "deny"
+"id_ed25519" = "deny"
+"id_ecdsa" = "deny"
+"id_dsa" = "deny"
+"*.pem" = "deny"
+"*_key" = "deny"

@@ -49,7 +49,6 @@ SLICES_SKILLS = {'backlog', 'story'}  # only the slices flow calls them
 SKILLS = REPO / 'core' / 'skills'
 SUBAGENTS = REPO / 'core' / 'agents'
 HOOKS = REPO / 'core' / 'hooks'
-PLUGINS = tomllib.loads((REPO / 'core' / 'plugins.toml').read_text(encoding='utf-8'))
 PERMISSIONS = tomllib.loads((REPO / 'core' / 'permissions.toml').read_text(encoding='utf-8'))
 # Hook scripts each agent's hook config runs (Codex also calls the Claude copies).
 HOOK_SCRIPTS = {
@@ -126,6 +125,8 @@ def claude_subagent(source, spec):
              f'model: {spec["model"]}']
     if 'tools' in spec:
         lines.append(f'tools: {spec["tools"]}')
+    if spec.get('omit_claude_md'):  # starts without the user, project, and local CLAUDE.md (Claude Code 2.1.271+)
+        lines.append('omitClaudeMd: true')
     return '\n'.join(lines) + f'\n---\n\n{fill(source["prompt"], spec)}'
 
 
@@ -244,7 +245,6 @@ def hook_config(agent, home, standalone=False):
         else:  # the server was dropped from config.toml: turn the sync off
             for key in ENGRAM_CLOUD_KEYS:
                 data.get('env', {}).pop(key, None)
-        data.setdefault('enabledPlugins', {}).update(PLUGINS['claude'])
         permissions = data.setdefault('permissions', {})
         for kind in ('allow', 'deny', 'ask'):
             rules = permissions.setdefault(kind, [])
@@ -275,10 +275,15 @@ CODEX_CONFIG = '.codex/config.toml'
 
 
 def codex_shell_excludes(text):
-    """Names in shell_environment_policy.exclude; [] for a missing or malformed value (Codex rejects those)."""
+    """Lowercased names Codex keeps out of shell commands (it matches them ignoring case), from `filters` or the legacy
+    `exclude`; malformed values count as none."""
     policy = tomllib.loads(text).get('shell_environment_policy', {})
-    exclude = policy.get('exclude', []) if isinstance(policy, dict) else []
-    return [n for n in exclude if isinstance(n, str)] if isinstance(exclude, list) else []
+    if not isinstance(policy, dict):
+        return []
+    filters, exclude = policy.get('filters', {}), policy.get('exclude', [])
+    names = [n for n, action in filters.items() if action == 'exclude'] if isinstance(filters, dict) else []
+    names += [n for n in exclude if isinstance(n, str)] if isinstance(exclude, list) else []
+    return [n.lower() for n in names]
 
 
 def toml_literal(value):
@@ -287,6 +292,10 @@ def toml_literal(value):
     if isinstance(value, list):
         return '[' + ', '.join(map(toml_literal, value)) + ']'
     return json.dumps(value, ensure_ascii=False)
+
+
+def toml_key(name):
+    return name if re.fullmatch(r'[A-Za-z0-9_-]+', name) else json.dumps(name)
 
 
 def table_value(text, path, key, value):
@@ -303,22 +312,24 @@ def table_value(text, path, key, value):
             existing = existing.get(part, {}) if isinstance(existing, dict) else {}
         if existing:
             raise ValueError(f'cannot safely edit inline TOML table {".".join(path)}')
-        return text.rstrip('\n') + '\n\n[' + '.'.join(path) + ']\n' + f'{key} = {toml_literal(value)}\n'
+        return text.rstrip('\n') + '\n\n[' + '.'.join(map(toml_key, path)) + ']\n' + f'{toml_key(key)} = {toml_literal(value)}\n'
     following = re.search(r'^[ \t]*\[[^\n]+\][ \t]*(?:#.*)?$', text[header.end():], re.M)
     end = header.end() + following.start() if following else len(text)
     body = text[header.end():end]
     field = re.search(r'^[ \t]*(?:' + re.escape(key) + '|"' + re.escape(key)
                       + '"|\'' + re.escape(key) + r"')[ \t]*=", body, re.M)
-    line = f'{key} = {toml_literal(value)}\n' if value is not None else ''
+    line = f'{toml_key(key)} = {toml_literal(value)}\n' if value is not None else ''
     if not field:
         return text[:header.end()] + line + text[header.end():]
     statement = ''
     for part in body[field.start():].splitlines(keepends=True):
         statement += part
         try:
-            tomllib.loads(statement)
+            parsed = tomllib.loads(statement)
         except ValueError:
             continue  # a multiline array or string is not complete yet
+        if value is not None and list(parsed.values()) == [value]:
+            return text  # same value: keep the user's spelling and layout
         start = header.end() + field.start()
         return text[:start] + line + text[start + len(statement):]
     raise ValueError(f'cannot parse managed TOML field {key}')
@@ -349,10 +360,6 @@ def codex_config(home, register=False):
             if command := cli_argv(name, *args):
                 text = table_value(text, ('mcp_servers', name), 'command', command[0])
                 text = table_value(text, ('mcp_servers', name), 'args', command[1:])
-    for plugin, enabled in PLUGINS['codex'].items():
-        table = re.escape(f'[plugins."{plugin}"]')
-        text = re.sub(rf'(^{table}\n(?:(?!\[).*\n)*?)enabled = (?:true|false)\n',
-                      rf'\g<1>enabled = {str(enabled).lower()}\n', text, count=1, flags=re.M)
     for key in PERMISSIONS['codex']['remove_env']:  # secrets come from the environment instead
         text = re.sub(rf'^{re.escape(key)}\s*=.*\n', '', text, flags=re.M)
     for server, names in PERMISSIONS['codex']['pass_env'].items():
@@ -368,23 +375,63 @@ def codex_config(home, register=False):
     # Codex hands its whole environment to shell commands; keep the secrets meant only for MCP servers out.
     secrets = [n for server, names in PERMISSIONS['codex']['pass_env'].items()
                if tomllib.loads(text).get('mcp_servers', {}).get(server, {}).get('command') for n in names]
-    current = codex_shell_excludes(text)
-    if missing := [n for n in secrets if n not in current]:
-        line = f'exclude = {json.dumps(current + missing)}\n'
-        header = re.compile(r'^\[shell_environment_policy\][ \t]*(?:#.*)?\n', re.M)
-        existing = re.compile(r'(^\[shell_environment_policy\].*\n(?:(?!\[).*\n)*?)'
-                              r'exclude\s*=\s*(?:\[[^\]]*\]|[^\n]*)[^\n]*\n', re.M)  # arrays may span lines
-        if existing.search(text):
-            candidate = existing.sub(lambda m: m[1] + line, text, count=1)
-        elif found := header.search(text):
-            candidate = text[:found.end()] + line + text[found.end():]
-        else:
-            candidate = text.rstrip('\n') + '\n\n[shell_environment_policy]\n' + line
+    # `filters` merges by pattern across config layers, where a legacy array in another layer would replace this one.
+    policy = tomllib.loads(text).get('shell_environment_policy', {})
+    legacy = {'exclude', 'include_only'} & set(policy) if isinstance(policy, dict) else set()
+    if legacy or any(n.lower() not in codex_shell_excludes(text) for n in secrets):
+        filters = policy.get('filters', {}) if isinstance(policy, dict) else {}
+        filters = filters if isinstance(filters, dict) else {}
+        actions = {}
+        # include_only first: legacy Codex withholds a name listed in both arrays, so `exclude` wins.
+        for key, action in (('include_only', 'include'), ('exclude', 'exclude')):
+            names = policy.get(key, []) if legacy else []
+            actions.update({n: action for n in names if isinstance(n, str)} if isinstance(names, list) else {})
+        spelled = {n.lower(): n for n in [*filters, *actions]}
+        actions.update({spelled.get(n.lower(), n): 'exclude' for n in secrets})
         try:
-            if set(secrets) <= set(codex_shell_excludes(candidate)):
+            if len({n.lower() for n in [*filters, *actions]}) != len({*filters, *actions}):
+                raise ValueError('patterns that differ only in case')  # Codex rejects them in `filters`
+            candidate = text
+            for key in legacy:  # Codex rejects `filters` mixed with the legacy arrays
+                candidate = table_value(candidate, ('shell_environment_policy',), key, None)
+            for name, action in actions.items():
+                candidate = table_value(candidate, ('shell_environment_policy', 'filters'), name, action)
+            left = tomllib.loads(candidate).get('shell_environment_policy', {})
+            if {n.lower() for n in secrets} <= set(codex_shell_excludes(candidate)) and not {'exclude', 'include_only'} & set(left):
                 text = candidate
         except ValueError:
             pass  # a layout this cannot edit (dotted keys, inline table): doctor reports it
+    current = tomllib.loads(text)
+    if (pc_config(home).get('sandbox') and 'sandbox_mode' not in current
+            and current.get('default_permissions', 'harness') == 'harness'):
+        # A permission profile denies credential reads; the legacy sandbox_mode would leave it unused.
+        try:
+            candidate = text
+            if 'default_permissions' not in current:
+                cut = len(text)
+                for header in re.finditer(r'^[ \t]*\[', text, re.M):
+                    try:
+                        tomllib.loads(text[:header.start()])  # a `[` inside a multi-line string or array fails here
+                    except ValueError:
+                        continue
+                    cut = header.start()
+                    break
+                head = text[:cut].rstrip('\n')
+                candidate = ((head + '\n' if head else '') + 'default_permissions = "harness"\n'
+                             + ('\n' if cut < len(text) else '') + text[cut:])
+            profile = PERMISSIONS['codex']['profile']
+            mine = current.get('permissions', {}).get('harness', {})
+            for key in ('description', 'extends'):
+                if key == 'extends' and isinstance(mine, dict) and 'extends' in mine:
+                    continue  # a parent the user chose, such as the stricter :read-only, stays
+                candidate = table_value(candidate, ('permissions', 'harness'), key, profile[key])
+            for path, mode in profile['filesystem'].items():
+                for name, value in (mode.items() if isinstance(mode, dict) else ((None, mode),)):
+                    table = ('permissions', 'harness', 'filesystem') + ((path,) if name else ())
+                    candidate = table_value(candidate, table, name or path, value)
+            text = candidate
+        except (ValueError, AttributeError):
+            pass  # an inline or dotted profile this cannot edit stays as the user wrote it
     cloud = engram_cloud_env(home)
     if tomllib.loads(text).get('mcp_servers', {}).get('engram', {}).get('command'):
         for key in ENGRAM_CLOUD_KEYS:
@@ -675,10 +722,6 @@ def outputs(home, agent=None, agents=None):
             files[f'{folder}/{script}'] = (HOOKS / script).read_bytes()
     if 'codex' in agents:
         files[RULES] = codex_rules(home)
-    user = vscode_user(home)
-    if 'copilot' in agents and user:  # VS Code's local chat reads profile prompts, not ~/.copilot
-        header = "---\napplyTo: '**'\ndescription: agent-harness rules (edit the agent-harness repo)\n---\n\n"
-        files[f'{user}/prompts/agent-harness.instructions.md'] = (header + render('copilot', flow)).encode()
     if standalone or ('codex' in agents and (home / CODEX_CONFIG).is_file()):
         try:
             files[CODEX_CONFIG] = codex_config(home, register=standalone)
@@ -988,7 +1031,8 @@ def literal_secrets(data, prefix=''):
     for key, value in data.items():
         name = f'{prefix}{key}'
         if isinstance(value, dict):
-            yield from literal_secrets(value, name + '.')
+            if name != 'shell_environment_policy.filters':  # Codex: env var names mapped to "exclude"/"include"
+                yield from literal_secrets(value, name + '.')
         elif isinstance(value, str) and value and SECRET_NAME.search(key) and not NOT_SECRET.search(key):
             yield name
 
@@ -1235,7 +1279,7 @@ def codex_runtime_findings(home):
             if not any(v == 'ENGRAM_CLOUD_TOKEN' or isinstance(v, dict) and v.get('name') == 'ENGRAM_CLOUD_TOKEN'
                        for v in names):
                 findings.append('Codex Engram token forwarding missing: env_vars must name ENGRAM_CLOUD_TOKEN')
-            if 'ENGRAM_CLOUD_TOKEN' not in codex_shell_excludes(config.read_text(encoding='utf-8')):
+            if 'engram_cloud_token' not in codex_shell_excludes(config.read_text(encoding='utf-8')):
                 findings.append('Codex shell token exclusion missing: ENGRAM_CLOUD_TOKEN')
         probe = subprocess.run([*python_for(home), '-c',
             'import importlib.util,json; print(json.dumps({"zstd": importlib.util.find_spec("compression") is not None and importlib.util.find_spec("compression.zstd") is not None}))'],
@@ -1352,12 +1396,20 @@ def doctor(home, agent=None):
     codex = home / CODEX_CONFIG
     try:
         exposed = 'codex' in agents and codex.is_file() and 'engram' in tomllib.loads(codex.read_text(encoding='utf-8')).get('mcp_servers', {}) \
-            and 'ENGRAM_CLOUD_TOKEN' not in codex_shell_excludes(codex.read_text(encoding='utf-8'))
+            and 'engram_cloud_token' not in codex_shell_excludes(codex.read_text(encoding='utf-8'))
     except ValueError:
         exposed = False  # unparseable: `check` reports it
     if exposed:
-        findings.append(f'Codex shell commands inherit ENGRAM_CLOUD_TOKEN: add it to '
-                        f'shell_environment_policy.exclude in {codex}')
+        findings.append(f'Codex shell commands inherit ENGRAM_CLOUD_TOKEN: add "ENGRAM_CLOUD_TOKEN" = "exclude" '
+                        f'under [shell_environment_policy.filters] in {codex}')
+    try:
+        legacy = ('codex' in agents and pc_config(home).get('sandbox') and codex.is_file()
+                  and 'sandbox_mode' in tomllib.loads(codex.read_text(encoding='utf-8')))
+    except ValueError:
+        legacy = False  # unparseable: `check` reports it
+    if legacy:
+        findings.append(f'sandbox_mode in {codex} keeps the harness credential profile off: '
+                        'remove it and run install so the profile applies')
     if 'claude' in agents and (commands := engram_mcp_commands(home)):
         problem = 'is not registered for Claude Code' if len(commands) == 1 else 'for Claude Code has no command'
         findings.append(f'engram MCP {problem}, so its mem_* tools are missing '

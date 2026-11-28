@@ -24,7 +24,7 @@ A single source of rules, skills, subagents, and guard hooks for AI coding agent
 |---|---|---|---|---|
 | Claude Code (CLI and the Claude app's Code tab) | `~/.claude/CLAUDE.md` | `~/.claude/skills` | `~/.claude/agents/*.md` | hooks in `~/.claude/settings.json` |
 | Codex | `~/.codex/AGENTS.md` | `~/.agents/skills` | `~/.codex/agents/*.toml` | `~/.codex/hooks.json` and execpolicy rules |
-| GitHub Copilot | `~/.copilot/copilot-instructions.md` and the VS Code prompts folder | reads `~/.agents/skills` | `~/.copilot/agents/*.agent.md` | `~/.copilot/hooks/agent-harness.json` |
+| GitHub Copilot | `~/.copilot/copilot-instructions.md` | reads `~/.agents/skills` | `~/.copilot/agents/*.agent.md` | `~/.copilot/hooks/agent-harness.json` |
 
 Some files are shared: every agent's guards run from `~/.claude/hooks`, and every agent except Claude Code reads the skills in `~/.agents/skills`.
 
@@ -34,10 +34,10 @@ Copilot in VS Code currently receives `~/.agents/skills` through its default ski
 
 - **Process sized to the work.** A trivial change is done at once with one focused check. Medium work states its acceptance criteria and test list in the reply and is built test by test (`pair`), with no plan file and no approval. Large work is planned first and approved once; the agent then builds all of it and stops only for open requirements or decisions, alarms, or approvals. Commits and pushes always wait for the user. Saying "pair" or "con pausas" slows it down.
 - **Slices or OpenSpec for large work.** By default large work is a backlog of one-line vertical slices, each refined just in time (`story`). A PC can plan large work as OpenSpec changes instead; see [Planning flow](#planning-flow-slices-or-openspec).
-- **Shared guards** (`core/hooks/harness_guards.py`): Conventional Commits without AI attribution; approval before SSH, PR, publish, deploy, a push that rewrites or deletes remote history, a recursive delete that reaches outside the project and the temp folders (also seen inside `bash -c`, `eval`, a subshell, and `find -delete`, and behind a wrapper such as `nohup`), or a git command that discards work with no undo (`reset --hard`, a forced `clean`, a forced `checkout` or `switch`, a `checkout` or `restore` of the whole tree, `branch -D`); Codex, whose prefix rules cannot match a path or a flag wherever it sits in the command, denies those last two instead of asking; no reads of credential files or Keychain secrets; no CodeGraph lifecycle commands; and a backup before any edit to global agent config. The same rules apply to MCP tools that run commands, such as Desktop Commander. A guard that errors or cannot start blocks the action rather than allowing it.
+- **Shared guards** (`core/hooks/harness_guards.py`): Conventional Commits without AI attribution; approval before SSH, PR, publish, deploy, a push that rewrites or deletes remote history, a recursive delete that reaches outside the project and the temp folders (also seen inside `bash -c`, `eval`, a subshell, and `find -delete`, and behind a wrapper such as `nohup`), or a git command that discards work with no undo (`reset --hard`, a forced `clean`, a forced `checkout` or `switch`, a `checkout` or `restore` of the whole tree, `branch -D`); Codex, whose prefix rules cannot match a path or a flag wherever it sits in the command, denies those last two instead of asking; no reads of credential files or Keychain secrets; no CodeGraph lifecycle commands; and a backup before any edit to global agent config. The same rules apply to MCP tools that run commands, such as Desktop Commander. A guard that raises an error denies the action. One that cannot start, crashes before it answers, or times out is blocked in Claude Code (`onFailure: "block"`), but Codex lets the command run, because it has no released `onFailure` setting yet. Its execpolicy rules still ask before a commit, a push that rewrites history, SSH, a PR, a publish, or a deploy, but nothing else stops a recursive delete or a git command that discards work while the guard is down. How Copilot handles a guard that cannot start has not been checked.
 - **Least privilege by configuration.** Claude subagents cannot spawn their own (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`), Copilot subagents get an explicit `tools:` list without `agent`, and Codex shell commands do not inherit `ENGRAM_CLOUD_TOKEN`, which only its Engram MCP server receives.
-- **Code-graph discipline** (`core/hooks/enforce_memory_graph.py`) in Claude Code, Codex, and Copilot: query CodeGraph before broad searches in indexed repositories. In Copilot, CodeGraph runs from the terminal; these hooks have not been observed firing inside VS Code, where agent hooks are still in preview.
-- **Evidence gate** (`evidence` mode of the same hook) in Claude Code, Codex, and Copilot. A turn that edited code and afterwards ran no subagent and no command that can fail is asked once to run the focused check or explain why none applies. Read-only commands such as `ls`, `cat`, or `git status` do not count. It does not verify that the command is a test, and edits made through the shell go unseen. The same hook checks the closing `Risk:` line against the paths the turn edited: after an edit under a path for secrets, authentication, payments, migrations, or deploy config, a missing line or `Risk: none` is blocked once. That check reads names, not content. It takes the final message from the Stop payload in Claude Code and Codex, and from the transcript in Copilot, whose payload has none. Copilot is untested inside VS Code itself. Rationale and design: [`docs/methodology.md`](docs/methodology.md).
+- **Code-graph discipline** (`core/hooks/enforce_memory_graph.py`) in Claude Code, Codex, and Copilot: query CodeGraph before broad searches in indexed repositories. In Copilot, CodeGraph runs from the terminal. VS Code's Copilot harness runs these hooks: a session's log shows the CodeGraph guard denying tool calls.
+- **Evidence gate** (`evidence` mode of the same hook) in Claude Code, Codex, and Copilot. A turn that edited code and afterwards ran no subagent and no command that can fail is asked once to run the focused check or explain why none applies. Read-only commands such as `ls`, `cat`, or `git status` do not count. It does not verify that the command is a test, and edits made through the shell go unseen. The same hook checks the closing `Risk:` line against the paths the turn edited: after an edit under a path for secrets, authentication, payments, migrations, or deploy config, a missing line or `Risk: none` is blocked once. That check reads names, not content. It takes the final message from the Stop payload in Claude Code and Codex, and from the transcript in Copilot, whose payload has none. In VS Code the Stop hook is seen running, but no block from it has been observed yet. Rationale and design: [`docs/methodology.md`](docs/methodology.md).
 - **Context7 before library code.** Every agent's instructions require reading current documentation through Context7 before writing code against a library, framework, SDK, CLI, or cloud API, and saying so when it is unavailable. `install` adds the server to Copilot's `~/.copilot/mcp-config.json` when none is present, and `doctor` reports a Codex or Copilot setup without it. Claude Code is not checked, because it receives Context7 as a claude.ai connector that no local file shows. No hook enforces this rule.
 - **Delegation only for named reasons:** exploration, parallel writers, noisy checks, independent review, and context backstop.
 
@@ -83,7 +83,7 @@ On Windows, prefix every `bin/harness` command in this README with `py -3`.
 
 - **Codex** asks you to trust new hooks the first time it sees them. Approve them once in the Codex app. `bin/harness doctor` lists any harness hooks Codex has not trusted yet.
 - **The Claude app's Code tab** runs Claude Code on the same `~/.claude` (rules, skills, subagents, hooks, MCP servers), so one install covers both. The app ships its own Claude Code version, which may differ from the `claude` CLI that `doctor` checks.
-- **Copilot in VS Code** runs hooks in preview. `doctor` reports execution as unverified until you check a disposable Copilot session's agent debug logs. A configured hook file alone does not prove that VS Code ran it.
+- **Copilot in VS Code** runs the harness hooks in its Copilot harness, the default since VS Code 1.143. `doctor` still reports execution as unverified until you check a disposable Copilot session's agent debug logs, because a configured hook file alone does not prove that VS Code ran it.
 
 ## Commands
 
@@ -145,7 +145,7 @@ The guards match command text, so a form they do not foresee gets through. With 
 
 - **Claude Code:** `install` turns on the Bash sandbox in `~/.claude/settings.json` and denies reads of the stores listed under `[sandbox]` in `core/permissions.toml` (SSH, AWS, GnuPG, and netrc). `git fetch`, `git pull`, and `git push` run outside it, because git over SSH fails inside the sandbox on macOS. Your own sandbox entries stay. Native Windows has no sandbox, and whether the Claude app's Code tab applies the setting is not documented.
 - **Copilot in VS Code:** `install` never rewrites VS Code's `settings.json`, so `doctor` prints the settings to add: `chat.agent.sandbox.enabled` and the denied folders.
-- **Codex:** unchanged. It already runs in `workspace-write`, which allows reads outside the workspace; denying them needs its permission profiles.
+- **Codex:** `install` writes a permission profile, `default_permissions = "harness"`, that extends `:workspace` and denies reads of the stores under `[codex.profile]` in `core/permissions.toml`. For SSH it denies only the private keys, so git over SSH keeps working. A config that still sets the legacy `sandbox_mode`, or names another profile, is left as it is; `doctor` reports a `sandbox_mode` that keeps the profile off. Permission profiles are beta in Codex and have not been checked on Windows.
 
 Removing the line stops `install` from adding entries; it does not remove the block, because the harness cannot tell its entries from yours. A command that needs a denied store fails inside the sandbox and asks to run outside it.
 
@@ -188,8 +188,7 @@ Restart Claude Code and the ChatGPT app so they pick it up. Codex receives it th
 
 ### GitHub Copilot in VS Code
 
-- VS Code's local chat reads the rules from the profile's `prompts` folder (for example `%APPDATA%\Code\User\prompts`), which `install` creates. Copilot CLI and VS Code's Copilot session target read `~/.copilot`.
-- In VS Code's Migrations view, leave `agent-harness.instructions.md` unchecked. `install` retires a migrated copy, because `copilot-instructions.md` already contains those rules.
+- VS Code's Copilot harness, Copilot CLI, and the Copilot app read the rules from `~/.copilot/copilot-instructions.md`. The deprecated Local harness read a copy in the profile's `prompts` folder; `install` no longer writes it and moves an installed copy to the backup folder, as it does with a copy the Migrations view leaves in `~/.copilot/instructions`.
 - Migrated MCP servers land in `~/.copilot/mcp-config.json`, which Settings Sync does not carry, so migrate them on each machine. `install` adds `engram` and `context7` when either is missing and leaves existing entries and other servers untouched.
 
 ## Codex-only mode
@@ -255,7 +254,7 @@ Uninstalling moves the agent's instructions, skills, and subagents to a backup f
 
 ## Scope of management
 
-- **Managed:** the files listed under [Supported agents](#supported-agents); harness hook entries in `settings.json` and `hooks.json`, merged in place so other entries keep their position; one marked block in `~/.codex/rules/default.rules`; and the plugin, permission, and token keys listed in `core/plugins.toml` and `core/permissions.toml`.
+- **Managed:** the files listed under [Supported agents](#supported-agents); harness hook entries in `settings.json` and `hooks.json`, merged in place so other entries keep their position; one marked block in `~/.codex/rules/default.rules`; and the permission and token keys listed in `core/permissions.toml`.
 - **Retired:** old copies listed in `core/retired.txt`, including what the harness once installed for OpenCode and Pi, are moved to the backup folder.
 - **Left alone:** every other setting, plugin, MCP server, skill, and agent, including third-party skills such as HyperFrames.
 
@@ -268,7 +267,7 @@ Uninstalling moves the agent's instructions, skills, and subagents to a backup f
 | Subagents | `core/agents/<name>.toml`: one prompt plus a table per agent |
 | Guards | `core/hooks/` |
 | Rationale for each rule | `docs/methodology.md` |
-| Plugins, permissions, retired copies | `core/plugins.toml`, `core/permissions.toml`, `core/retired.txt` |
+| Permissions, retired copies | `core/permissions.toml`, `core/retired.txt` |
 
 After editing, run the tests and reinstall:
 

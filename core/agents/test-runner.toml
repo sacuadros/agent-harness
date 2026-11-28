@@ -10,6 +10,7 @@ Return: commands run, exit codes, concise failures with file references, generat
 [claude]
 description = "Proactive validation role for long or noisy independent checks. Use when isolated test output protects the primary context; otherwise launch a bounded generic checks_<scope> mission."
 model = "haiku"
+omit_claude_md = true  # it takes everything from the delegation prompt
 tools = "Bash, Read, Grep, Glob"
 vars = { lead = "main session" }
 

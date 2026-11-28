@@ -62,7 +62,7 @@ Run the smallest checks that prove the invariants. Inspect runtime behavior when
 
 When the user asks for a security scan or threat model, use the official tool of the agent you run in:
 
-- Claude Code: the built-in `/security-review` command for changed code or a PR.
+- Claude Code: the built-in `/security-review` command for changed code or a PR. When you cannot start it yourself, ask the user to run it.
 - Codex, through the Codex Security plugin:
   - changed code or PR: `codex-security:security-diff-scan`;
   - repository or scoped path: `codex-security:security-scan`;
