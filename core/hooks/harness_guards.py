@@ -763,17 +763,20 @@ def selftest():
 
 def copilot_input(data):
     """Copilot sends Claude-style snake_case or its own camelCase with toolArgs as a JSON string."""
-    tool_input = data.get('tool_input')
+    tool_input, name = data.get('tool_input'), data.get('tool_name') or data.get('toolName')
     if tool_input is None:
         raw = data.get('toolArgs') or '{}'
         try:
             tool_input = json.loads(raw) if isinstance(raw, str) else raw
-        except ValueError:  # a tool whose arguments are not JSON names no command or file
-            tool_input = {}
+        except ValueError:  # the runtime's apply_patch sends the patch text itself; other text names nothing
+            tool_input = {'input': raw} if name == 'apply_patch' else {}
+    if isinstance(tool_input, str) and name == 'apply_patch':
+        tool_input = {'input': tool_input}  # JSON-encoded patch text
     if not isinstance(tool_input, dict):
         tool_input = {}
     tool_input.setdefault('file_path', tool_input.get('filePath') or tool_input.get('path') or '')
-    return {**data, 'tool_input': tool_input, 'session_id': data.get('session_id') or data.get('sessionId')}
+    return {**data, 'tool_name': name, 'tool_input': tool_input,
+            'session_id': data.get('session_id') or data.get('sessionId')}
 
 
 def copilot_reply(out):

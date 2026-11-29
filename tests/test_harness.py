@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -957,7 +958,7 @@ class Copilot(unittest.TestCase):
         harness('install', '--home', str(self.home), '--agents', 'copilot')
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        command = next(h[shell_key] for h in hooks['hooks']['PreToolUse']
+        command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
                        if 'harness_guards.py backup' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
@@ -986,7 +987,7 @@ class Copilot(unittest.TestCase):
         harness('install', '--home', str(self.home), '--agents', 'copilot')
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        command = next(h[shell_key] for h in hooks['hooks']['PreToolUse']
+        command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
                        if 'harness_guards.py backup' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
@@ -1025,7 +1026,7 @@ class Copilot(unittest.TestCase):
         harness('install', '--home', str(self.home), '--agents', 'copilot')
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        command = next(h[shell_key] for h in hooks['hooks']['PreToolUse']
+        command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
                        if 'harness_guards.py backup' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
@@ -1048,7 +1049,7 @@ class Copilot(unittest.TestCase):
         (repo / '.codegraph').mkdir()
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        command = next(h[shell_key] for h in hooks['hooks']['PreToolUse']
+        command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
                        if 'enforce_memory_graph.py pretool' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
@@ -1076,7 +1077,7 @@ class Copilot(unittest.TestCase):
         commands = {}
         for event, mode in (('PreToolUse', 'pretool'), ('PostToolUse', 'posttool'),
                             ('SessionEnd', 'sessionend')):
-            commands[event] = next((h[shell_key] for h in events.get(event, [])
+            commands[event] = next((h[shell_key] for h in events.get(event[0].lower() + event[1:], [])
                                     if f'enforce_memory_graph.py {mode}' in h[shell_key]), None)
             self.assertIsNotNone(commands[event], event)
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
@@ -1116,7 +1117,7 @@ class Copilot(unittest.TestCase):
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
 
         def installed(event, mode, payload):
-            command = next(h[shell_key] for h in hooks['hooks'][event]
+            command = next(h[shell_key] for h in hooks['hooks'][event[0].lower() + event[1:]]
                            if f'enforce_memory_graph.py {mode}' in h[shell_key])
             result = subprocess.run([*shell, command], input=payload, capture_output=True,
                                     encoding='utf-8', env=env)
@@ -1168,7 +1169,7 @@ class Copilot(unittest.TestCase):
             encoding='utf-8')
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        command = next(h[shell_key] for h in hooks['hooks']['PreToolUse']
+        command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
                        if 'enforce_memory_graph.py pretool' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
@@ -1189,9 +1190,9 @@ class Copilot(unittest.TestCase):
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
-        post = next(h[shell_key] for h in hooks['hooks']['PostToolUse']
+        post = next(h[shell_key] for h in hooks['hooks']['postToolUse']
                     if 'enforce_memory_graph.py posttool' in h[shell_key])
-        pre = next(h[shell_key] for h in hooks['hooks']['PreToolUse']
+        pre = next(h[shell_key] for h in hooks['hooks']['preToolUse']
                    if 'enforce_memory_graph.py pretool' in h[shell_key])
         event = {'hook_event_name': 'PostToolUse', 'session_id': 'example', 'cwd': str(repo),
                  'tool_name': 'Bash', 'tool_input': {'command': 'codegraph query --bad-flag'},
@@ -1236,13 +1237,15 @@ class Copilot(unittest.TestCase):
         hooks = json.loads((self.home / '.copilot' / 'hooks' / 'agent-harness.json').read_text(encoding='utf-8'))
         # Copilot runs `bash` on macOS/Linux and `powershell` on Windows; one key per PC, with the full interpreter.
         shell = 'powershell' if os.name == 'nt' else 'bash'
-        commands = [h[shell] for h in hooks['hooks']['PreToolUse']]
-        keys = {key for h in hooks['hooks']['PreToolUse'] for key in h}
+        # camelCase events: VS Code flags PascalCase ones as the deprecated Local hook format.
+        self.assertEqual(set(hooks['hooks']), {'preToolUse', 'postToolUse', 'sessionEnd', 'agentStop'})
+        commands = [h[shell] for h in hooks['hooks']['preToolUse']]
+        keys = {key for h in hooks['hooks']['preToolUse'] for key in h}
         self.assertEqual(keys & {'bash', 'powershell', 'args'}, {shell})
         self.assertIn(f'{self.home.as_posix()}/.claude/hooks/harness_guards.py bash --copilot', ' '.join(commands))
         if os.name == 'nt' and shutil.which('py'):
             self.assertTrue(commands[0].startswith('py -3 '), commands[0])
-        stop = [h[shell] for h in hooks['hooks']['Stop']]
+        stop = [h[shell] for h in hooks['hooks']['agentStop']]
         guard = f'{self.home.as_posix()}/.claude/hooks/enforce_memory_graph.py'
         self.assertEqual(len(stop), 1)
         self.assertIn(f'{guard} evidence --copilot', stop[0])
@@ -1330,6 +1333,99 @@ class EvidenceOutput(unittest.TestCase):
 
     def test_claude_and_codex_output_is_unchanged(self):
         self.assertEqual(set(self.decide()), {'decision', 'reason'})
+
+
+class CopilotHarness(unittest.TestCase):
+    """VS Code's Copilot harness sends camelCase payloads with its runtime tool names."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+
+    def hook(self, script, mode, payload):
+        env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
+        result = subprocess.run([sys.executable, str(REPO / 'core' / 'hooks' / script), mode, '--copilot'],
+                                input=json.dumps(payload), capture_output=True, encoding='utf-8', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout) if result.stdout.strip() else None
+
+    def test_shell_guard_reads_object_tool_args(self):
+        out = self.hook('harness_guards.py', 'bash', {
+            'toolName': 'bash', 'toolArgs': {'command': 'git reset --hard'}, 'sessionId': 's', 'cwd': '.'})
+        self.assertEqual(out['permissionDecision'], 'ask')
+
+    def test_raw_patch_on_global_config_is_backed_up(self):
+        # The runtime's apply_patch sends the patch text itself as toolArgs, not a JSON object.
+        rules = self.home / '.copilot' / 'copilot-instructions.md'
+        rules.parent.mkdir()
+        rules.write_text('old\n', encoding='utf-8')
+        patch = f'*** Begin Patch\n*** Update File: {rules.as_posix()}\n@@\n-old\n+new\n*** End Patch\n'
+        self.hook('harness_guards.py', 'backup', {
+            'toolName': 'apply_patch', 'toolArgs': patch, 'sessionId': 's1', 'cwd': str(self.home)})
+        saved = list((self.home / '.claude' / 'backups').glob('copilot__copilot-instructions.md.*'))
+        self.assertEqual([p.read_text(encoding='utf-8') for p in saved], ['old\n'])
+
+    def indexed_repo(self):
+        repo = self.home / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        (repo / '.codegraph').mkdir()
+        return repo
+
+    def marker(self, session):
+        return self.home / '.agent-harness' / 'state' / 'codegraph' / hashlib.sha256(session.encode()).hexdigest()
+
+    def test_codegraph_guard_knows_the_runtime_search_tools(self):
+        repo = self.indexed_repo()
+        searches = (('rg', {'pattern': 'x'}), ('grep', {'pattern': 'x'}), ('glob', {'pattern': '*.py'}),
+                    ('bash', {'command': 'rg x'}))
+        for name, args in searches:
+            out = self.hook('enforce_memory_graph.py', 'pretool',
+                            {'toolName': name, 'toolArgs': args, 'sessionId': 's2', 'cwd': str(repo)})
+            self.assertEqual(out and out['permissionDecision'], 'deny', name)
+        self.marker('s2').parent.mkdir(parents=True)
+        self.marker('s2').touch()
+        self.assertIsNone(self.hook('enforce_memory_graph.py', 'pretool',
+                                    {'toolName': 'rg', 'toolArgs': {'pattern': 'x'}, 'sessionId': 's2', 'cwd': str(repo)}))
+
+    def test_mixed_payload_keeps_its_snake_case_fields(self):
+        # A payload may carry camelCase sessionId beside snake_case tool fields; none may be blanked.
+        repo = self.indexed_repo()
+        out = self.hook('enforce_memory_graph.py', 'pretool', {
+            'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}, 'session_id': 's6', 'sessionId': 's6', 'cwd': str(repo)})
+        self.assertEqual(out and out['permissionDecision'], 'deny')
+
+    def test_json_encoded_patch_on_global_config_is_backed_up(self):
+        rules = self.home / '.copilot' / 'copilot-instructions.md'
+        rules.parent.mkdir()
+        rules.write_text('old\n', encoding='utf-8')
+        patch = f'*** Begin Patch\n*** Update File: {rules.as_posix()}\n@@\n-old\n+new\n*** End Patch\n'
+        self.hook('harness_guards.py', 'backup', {
+            'toolName': 'apply_patch', 'toolArgs': json.dumps(patch), 'sessionId': 's7', 'cwd': str(self.home)})
+        self.assertEqual(len(list((self.home / '.claude' / 'backups').glob('copilot__copilot-instructions.md.*'))), 1)
+
+    def test_successful_codegraph_command_is_recorded(self):
+        self.hook('enforce_memory_graph.py', 'posttool', {
+            'toolName': 'bash', 'toolArgs': {'command': 'codegraph explore "auth"'}, 'sessionId': 's3', 'cwd': '.',
+            'toolResult': {'resultType': 'success', 'textResultForLlm': 'found\n<shellId: 1 completed with exit code 0>'}})
+        self.assertTrue(self.marker('s3').is_file())
+
+    def test_session_end_clears_the_marker(self):
+        self.marker('s4').parent.mkdir(parents=True)
+        self.marker('s4').touch()
+        self.hook('enforce_memory_graph.py', 'sessionend', {'sessionId': 's4', 'cwd': '.', 'reason': 'complete'})
+        self.assertFalse(self.marker('s4').exists())
+
+    def test_evidence_gate_reads_runtime_tool_names(self):
+        patch = {'type': 'tool.execution_start', 'data': {
+            'toolName': 'apply_patch', 'arguments': '*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n*** End Patch\n'}}
+        check = {'type': 'tool.execution_start', 'data': {'toolName': 'bash', 'arguments': {'command': 'python -m pytest'}}}
+        for events, blocked in (([patch], True), ([patch, check], False)):
+            transcript = self.home / 'events.jsonl'
+            transcript.write_text('\n'.join(json.dumps(e) for e in [{'type': 'user.message', 'data': {}}, *events]),
+                                  encoding='utf-8')
+            out = self.hook('enforce_memory_graph.py', 'evidence', {
+                'sessionId': 's5', 'cwd': str(self.home), 'transcriptPath': str(transcript),
+                'stopReason': 'end_turn', 'stop_hook_active': False})
+            self.assertEqual(bool(out and out['decision'] == 'block'), blocked, events[-1]['data']['toolName'])
 
 
 def load_hook(name):

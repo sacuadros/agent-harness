@@ -1,7 +1,7 @@
 {
   "version": 1,
   "hooks": {
-    "PreToolUse": [
+    "preToolUse": [
       {
         "type": "command",
         "args": ["{claude_hooks}/harness_guards.py", "bash", "--copilot"],
@@ -18,21 +18,21 @@
         "timeoutSec": 5
       }
     ],
-    "PostToolUse": [
+    "postToolUse": [
       {
         "type": "command",
         "args": ["{claude_hooks}/enforce_memory_graph.py", "posttool", "--copilot"],
         "timeoutSec": 5
       }
     ],
-    "SessionEnd": [
+    "sessionEnd": [
       {
         "type": "command",
         "args": ["{claude_hooks}/enforce_memory_graph.py", "sessionend", "--copilot"],
         "timeoutSec": 5
       }
     ],
-    "Stop": [
+    "agentStop": [
       {
         "type": "command",
         "args": ["{claude_hooks}/enforce_memory_graph.py", "evidence", "--copilot"],

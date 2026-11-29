@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit'}
-COPILOT_EDITS = {'apply_patch', 'create_file', 'replace_string_in_file', 'multi_replace_string_in_file'}
+COPILOT_EDITS = {'apply_patch', 'create_file', 'replace_string_in_file', 'multi_replace_string_in_file',
+                 'create', 'edit', 'str_replace_editor'}  # VS Code Local names, then the Copilot harness ones
 COPILOT_SEARCH = ('grep_search', 'file_search', 'semantic_search')
 SEARCH_CMD = re.compile(r'^\s*(?:rg|grep|egrep|ag|find|fd|git\s+grep)\b'  # PowerShell below
                         # PowerShell takes any unambiguous parameter prefix; -Depth implies -Recurse.
@@ -67,15 +68,18 @@ def codex_tool_uses(item):
 
 
 def copilot_tool_uses(data):
-    args = data.get('arguments') or {}
-    if data.get('toolName') == 'run_in_terminal':
+    name, args = data.get('toolName'), data.get('arguments') or {}
+    if not isinstance(args, dict):  # the Copilot harness's apply_patch sends the patch text itself
+        args = {'input': args} if name == 'apply_patch' and isinstance(args, str) else {}
+    # VS Code's Local harness names first, then the Copilot harness runtime names.
+    if name in ('run_in_terminal', 'bash', 'powershell'):
         return [{'name': 'Bash', 'input': {'command': args.get('command') or ''}}]
-    if data.get('toolName') in ('runSubagent', 'execution_subagent'):
+    if name in ('runSubagent', 'execution_subagent', 'task'):
         return [{'name': 'Subagent', 'input': {}}]  # runs inside the turn: nothing arrives later, unlike Claude's Agent
-    if data.get('toolName') not in COPILOT_EDITS:
-        return [{'name': data.get('toolName') or '', 'input': args}]
+    if name not in COPILOT_EDITS:
+        return [{'name': name or '', 'input': args}]
     # An edit whose path cannot be read still counts as code ('?'): one extra ask beats a missed edit.
-    paths = [args.get('filePath'), *(r.get('filePath') for r in args.get('replacements') or []),
+    paths = [args.get('filePath'), args.get('path'), *(r.get('filePath') for r in args.get('replacements') or []),
              *re.findall(r'^\*\*\* (?:Add|Update|Delete) File: (.+?)\r?$', str(args.get('input') or ''), re.M)]
     return [{'name': 'Edit', 'input': {'changes': {p: {} for p in paths if p} or {'?': {}}}}]
 
@@ -271,6 +275,37 @@ def risk_reason(files, data):
             + ('cierra con `Risk: none`' if lines else 'no trae la línea `Risk:`')
             + '. Por la ruta el cambio es Critical: nombra el ítem (`Risk: <ítem> (razón)`) y aplica esa verificación, '
               'o di en una línea por qué la ruta no es de riesgo.')
+
+
+# Copilot runtime tool -> Claude tool name, as GitHub's hooks reference maps them for PascalCase events.
+RUNTIME_NAMES = {'bash': 'Bash', 'powershell': 'Bash', 'grep': 'Grep', 'rg': 'Grep', 'glob': 'Glob', 'view': 'Read',
+                 'create': 'Write', 'edit': 'Edit', 'str_replace_editor': 'Edit', 'apply_patch': 'Edit',
+                 'task': 'Agent'}
+
+
+def copilot_payload(data):
+    """A camelCase Copilot event in the snake_case shape, with Claude tool names, that the modes read.
+
+    Each field is filled only from its camelCase source, so a payload that already mixes in snake_case keeps them."""
+    out = dict(data)
+    if 'toolName' in data:
+        out['tool_name'] = RUNTIME_NAMES.get(data['toolName'], data['toolName'])
+    if 'toolArgs' in data:
+        args = data['toolArgs']
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {}
+        out['tool_input'] = args if isinstance(args, dict) else {}
+    if 'sessionId' in data and not data.get('session_id'):
+        out['session_id'] = data['sessionId']
+    if 'transcriptPath' in data:
+        out['transcript_path'] = data['transcriptPath']
+    if isinstance(data.get('toolResult'), dict):
+        result = data['toolResult']
+        out['tool_result'] = {'result_type': result.get('resultType'), 'text_result_for_llm': result.get('textResultForLlm')}
+    return out
 
 
 def pretool_decision(data, copilot=False):
@@ -545,6 +580,8 @@ def main():
         return selftest()
     try:
         data = json.loads(sys.stdin.buffer.read())  # bytes: UTF-8 whatever the locale
+        if '--copilot' in sys.argv:
+            data = copilot_payload(data)
         if mode == 'pretool':
             result = pretool_decision(data, copilot='--copilot' in sys.argv)
         else:
