@@ -67,6 +67,21 @@ def codex_tool_uses(item):
     return []
 
 
+def typed_command(text):
+    """Text typed into an open shell (write_bash) as the shell runs it: {enter} or a carriage return ends a line,
+    {backspace} deletes the character before it, arrow keys are dropped. Same function in harness_guards.py."""
+    out = ''
+    for token in re.split(r'(\{[A-Za-z]+\}|\r\n?)', text):
+        key = token.lower()
+        if key == '{enter}' or token.startswith('\r'):
+            out += '\n'
+        elif key == '{backspace}':
+            out = out[:-1]
+        elif key not in ('{up}', '{down}', '{left}', '{right}'):
+            out += token
+    return out
+
+
 def copilot_tool_uses(data):
     name, args = data.get('toolName'), data.get('arguments') or {}
     if not isinstance(args, dict):  # the Copilot harness's apply_patch sends the patch text itself
@@ -74,6 +89,8 @@ def copilot_tool_uses(data):
     # VS Code's Local harness names first, then the Copilot harness runtime names.
     if name in ('run_in_terminal', 'bash', 'powershell'):
         return [{'name': 'Bash', 'input': {'command': args.get('command') or ''}}]
+    if name in ('write_bash', 'write_powershell'):  # text typed into an open shell
+        return [{'name': 'Bash', 'input': {'command': typed_command(args['input']) if isinstance(args.get('input'), str) else ''}}]
     if name in ('runSubagent', 'execution_subagent', 'task'):
         return [{'name': 'Subagent', 'input': {}}]  # runs inside the turn: nothing arrives later, unlike Claude's Agent
     if name not in COPILOT_EDITS:
@@ -277,8 +294,9 @@ def risk_reason(files, data):
               'o di en una línea por qué la ruta no es de riesgo.')
 
 
-# Copilot runtime tool -> Claude tool name, as GitHub's hooks reference maps them for PascalCase events.
-RUNTIME_NAMES = {'bash': 'Bash', 'powershell': 'Bash', 'grep': 'Grep', 'rg': 'Grep', 'glob': 'Glob', 'view': 'Read',
+# Copilot runtime tool -> Claude tool name, as GitHub's hooks reference maps them for PascalCase events,
+# plus the tools that type into an open shell, whose `input` is the command.
+RUNTIME_NAMES = {'bash': 'Bash', 'powershell': 'Bash', 'write_bash': 'Bash', 'write_powershell': 'Bash', 'grep': 'Grep', 'rg': 'Grep', 'glob': 'Glob', 'view': 'Read',
                  'create': 'Write', 'edit': 'Edit', 'str_replace_editor': 'Edit', 'apply_patch': 'Edit',
                  'task': 'Agent'}
 
@@ -298,6 +316,9 @@ def copilot_payload(data):
             except ValueError:
                 args = {}
         out['tool_input'] = args if isinstance(args, dict) else {}
+        if data.get('toolName') in ('write_bash', 'write_powershell') and isinstance(args, dict) \
+                and isinstance(args.get('input'), str):
+            out['tool_input'] = {**args, 'command': typed_command(args['input'])}
     if 'sessionId' in data and not data.get('session_id'):
         out['session_id'] = data['sessionId']
     if 'transcriptPath' in data:

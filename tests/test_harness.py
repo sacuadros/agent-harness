@@ -1353,6 +1353,33 @@ class CopilotHarness(unittest.TestCase):
             'toolName': 'bash', 'toolArgs': {'command': 'git reset --hard'}, 'sessionId': 's', 'cwd': '.'})
         self.assertEqual(out['permissionDecision'], 'ask')
 
+    def test_shell_guard_reads_input_sent_to_an_open_shell(self):
+        # write_bash/write_powershell type into an async shell; {enter} runs what was typed.
+        for tool in ('write_bash', 'write_powershell'):
+            out = self.hook('harness_guards.py', 'bash', {
+                'toolName': tool, 'toolArgs': {'shellId': 'a', 'input': 'git reset --hard{enter}'}, 'sessionId': 's', 'cwd': '.'})
+            self.assertEqual(out and out['permissionDecision'], 'ask', tool)
+
+    def test_each_line_typed_into_a_shell_is_checked(self):
+        out = self.hook('harness_guards.py', 'bash', {
+            'toolName': 'write_bash', 'toolArgs': {'shellId': 'a', 'input': 'echo ok{enter}git reset --hard{enter}'},
+            'sessionId': 's', 'cwd': '.'})
+        self.assertEqual(out and out['permissionDecision'], 'ask')
+
+    def test_typed_input_is_read_as_the_shell_runs_it(self):
+        # A carriage return also runs a line in a terminal, and backspace removes what was typed before it.
+        for typed in ('echo ok\rgit reset --hard\r', 'git reset --har{backspace}rd{enter}'):
+            out = self.hook('harness_guards.py', 'bash', {
+                'toolName': 'write_bash', 'toolArgs': {'shellId': 'a', 'input': typed}, 'sessionId': 's', 'cwd': '.'})
+            self.assertEqual(out and out['permissionDecision'], 'ask', typed)
+
+    def test_both_hooks_read_typed_input_the_same_way(self):
+        # Each hook ships as a standalone script, so typed_command lives in both; the copies must not drift.
+        import inspect
+        copies = [re.sub(r'Same function in \S+', '', inspect.getsource(load_hook(name).typed_command))
+                  for name in ('harness_guards', 'enforce_memory_graph')]
+        self.assertEqual(copies[0], copies[1])
+
     def test_raw_patch_on_global_config_is_backed_up(self):
         # The runtime's apply_patch sends the patch text itself as toolArgs, not a JSON object.
         rules = self.home / '.copilot' / 'copilot-instructions.md'
@@ -1402,6 +1429,12 @@ class CopilotHarness(unittest.TestCase):
             'toolName': 'apply_patch', 'toolArgs': json.dumps(patch), 'sessionId': 's7', 'cwd': str(self.home)})
         self.assertEqual(len(list((self.home / '.claude' / 'backups').glob('copilot__copilot-instructions.md.*'))), 1)
 
+    def test_codegraph_guard_sees_searches_typed_into_a_shell(self):
+        repo = self.indexed_repo()
+        out = self.hook('enforce_memory_graph.py', 'pretool', {
+            'toolName': 'write_bash', 'toolArgs': {'shellId': 'a', 'input': 'rg x{enter}'}, 'sessionId': 's8', 'cwd': str(repo)})
+        self.assertEqual(out and out['permissionDecision'], 'deny')
+
     def test_successful_codegraph_command_is_recorded(self):
         self.hook('enforce_memory_graph.py', 'posttool', {
             'toolName': 'bash', 'toolArgs': {'command': 'codegraph explore "auth"'}, 'sessionId': 's3', 'cwd': '.',
@@ -1426,6 +1459,31 @@ class CopilotHarness(unittest.TestCase):
                 'sessionId': 's5', 'cwd': str(self.home), 'transcriptPath': str(transcript),
                 'stopReason': 'end_turn', 'stop_hook_active': False})
             self.assertEqual(bool(out and out['decision'] == 'block'), blocked, events[-1]['data']['toolName'])
+
+    def test_evidence_gate_counts_a_check_typed_into_a_shell(self):
+        transcript = self.home / 'typed.jsonl'
+        transcript.write_text('\n'.join(json.dumps(e) for e in (
+            {'type': 'user.message', 'data': {}},
+            {'type': 'tool.execution_start', 'data': {
+                'toolName': 'apply_patch', 'arguments': '*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n*** End Patch\n'}},
+            {'type': 'tool.execution_start', 'data': {
+                'toolName': 'write_bash', 'arguments': {'shellId': 'a', 'input': 'python -m pytest{enter}'}}},
+        )), encoding='utf-8')
+        self.assertIsNone(self.hook('enforce_memory_graph.py', 'evidence', {
+            'sessionId': 's9', 'cwd': str(self.home), 'transcriptPath': str(transcript), 'stop_hook_active': False}))
+
+    def test_evidence_gate_ignores_a_read_only_command_typed_into_a_shell(self):
+        transcript = self.home / 'typed-status.jsonl'
+        transcript.write_text('\n'.join(json.dumps(e) for e in (
+            {'type': 'user.message', 'data': {}},
+            {'type': 'tool.execution_start', 'data': {
+                'toolName': 'apply_patch', 'arguments': '*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n*** End Patch\n'}},
+            {'type': 'tool.execution_start', 'data': {
+                'toolName': 'write_bash', 'arguments': {'shellId': 'a', 'input': 'git status{enter}'}}},
+        )), encoding='utf-8')
+        out = self.hook('enforce_memory_graph.py', 'evidence', {
+            'sessionId': 's10', 'cwd': str(self.home), 'transcriptPath': str(transcript), 'stop_hook_active': False})
+        self.assertEqual(out and out['decision'], 'block')
 
 
 def load_hook(name):

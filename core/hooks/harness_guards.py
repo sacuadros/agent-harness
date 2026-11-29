@@ -761,6 +761,21 @@ def selftest():
     print('harness_guards selftest: ok')
 
 
+def typed_command(text):
+    """Text typed into an open shell (write_bash) as the shell runs it: {enter} or a carriage return ends a line,
+    {backspace} deletes the character before it, arrow keys are dropped. Same function in enforce_memory_graph.py."""
+    out = ''
+    for token in re.split(r'(\{[A-Za-z]+\}|\r\n?)', text):
+        key = token.lower()
+        if key == '{enter}' or token.startswith('\r'):
+            out += '\n'
+        elif key == '{backspace}':
+            out = out[:-1]
+        elif key not in ('{up}', '{down}', '{left}', '{right}'):
+            out += token
+    return out
+
+
 def copilot_input(data):
     """Copilot sends Claude-style snake_case or its own camelCase with toolArgs as a JSON string."""
     tool_input, name = data.get('tool_input'), data.get('tool_name') or data.get('toolName')
@@ -774,6 +789,8 @@ def copilot_input(data):
         tool_input = {'input': tool_input}  # JSON-encoded patch text
     if not isinstance(tool_input, dict):
         tool_input = {}
+    if name in ('write_bash', 'write_powershell') and isinstance(tool_input.get('input'), str):
+        tool_input['command'] = typed_command(tool_input['input'])
     tool_input.setdefault('file_path', tool_input.get('filePath') or tool_input.get('path') or '')
     return {**data, 'tool_name': name, 'tool_input': tool_input,
             'session_id': data.get('session_id') or data.get('sessionId')}
