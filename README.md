@@ -149,7 +149,7 @@ The guards match command text, so a form they do not foresee gets through. With 
 
 Removing the line stops `install` from adding entries; it does not remove the block, because the harness cannot tell its entries from yours. A command that needs a denied store fails inside the sandbox and asks to run outside it.
 
-When `engram_cloud_server` is set, `install` gives Claude Code and Codex `ENGRAM_CLOUD_SERVER` and `ENGRAM_CLOUD_AUTOSYNC=1`, and installs the auto-enroll hook (`engram_auto_enroll.py`) that enrolls projects for sync. When it is absent, `install` removes both variables, the hook entries, and the script. The token is never stored in a file; set it as described below. `doctor` prints the cloud status and reports a missing token.
+When `engram_cloud_server` is set, `install` gives Claude Code and Codex `ENGRAM_CLOUD_SERVER` and `ENGRAM_CLOUD_AUTOSYNC=1`, and installs the auto-enroll hook (`engram_auto_enroll.py`) that enrolls projects for sync. When it is absent, `install` removes both variables, the hook entries, and the script. The token is never stored in a file; set it as described below. `doctor` prints the cloud status and reports a missing token; on a Mac where Claude's Engram MCP goes through `engram_mcp.sh`, it checks with the token launchd gives that script, and reports an `engram serve` that started without the token, because autosync stays off until it restarts.
 
 ### Engram MCP server
 

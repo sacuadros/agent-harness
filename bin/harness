@@ -1488,8 +1488,16 @@ def doctor(home, agent=None):
         findings.append(f'engram update available: {update} (brew upgrade engram)')
     if engram := shutil.which('engram'):  # the status names where the token came from, never its value
         try:
+            env = dict(os.environ)
+            if engram_mcp_script(home) and not env.get('ENGRAM_CLOUD_TOKEN'):
+                # Claude's own environment can miss the token that engram_mcp.sh takes from launchd for the MCP;
+                # check with that one. It only reaches this child process, never the report.
+                token = subprocess.run(['launchctl', 'getenv', 'ENGRAM_CLOUD_TOKEN'], capture_output=True,
+                                       encoding='utf-8', errors='replace', timeout=10).stdout.strip()
+                if token:
+                    env['ENGRAM_CLOUD_TOKEN'] = token
             status = subprocess.run([engram, 'cloud', 'status'], capture_output=True, encoding='utf-8',
-                                    errors='replace', timeout=30).stdout
+                                    errors='replace', timeout=30, env=env).stdout
         except (OSError, subprocess.SubprocessError):
             status = ''
         field = lambda name: (re.search(rf'^{name}: (.+)$', status, re.M) or [None, '-'])[1]
@@ -1498,6 +1506,14 @@ def doctor(home, agent=None):
         if engram_cloud_env(home) and auth != 'ready':
             findings.append('engram cloud is not ready: set ENGRAM_CLOUD_TOKEN for your user '
                             '(README, "Engram cloud token") and restart the agents')
+        log = home / '.engram' / 'serve.err.log'  # autosync runs in engram serve, which keeps the token it started with
+        try:
+            last = [line for line in log.read_text(encoding='utf-8', errors='replace').splitlines() if '[autosync]' in line][-1:]
+        except OSError:
+            last = []
+        if engram_cloud_env(home) and auth == 'ready' and last and 'ERROR' in last[0] and 'token' in last[0]:
+            findings.append(f'engram serve started without the cloud token, so autosync is off until it restarts '
+                            f'(quit and reopen the agent that started it; see {log})')
     for finding in findings:
         print(finding)
     if not findings:

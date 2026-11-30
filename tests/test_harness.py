@@ -1948,6 +1948,36 @@ class Doctor(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'launchd and its login race are macOS only')
+    def test_engram_cloud_is_checked_with_the_token_launchd_gives_the_mcp(self):
+        # Claude's own environment can lack the token while engram_mcp.sh gets it from launchd for the MCP.
+        bin_dir = Path(tempfile.mkdtemp())
+        for name, script in (
+                ('launchctl', '[ "$1 $2" = "getenv ENGRAM_CLOUD_TOKEN" ] && echo from-launchd\n'),
+                ('engram', '[ "$1" = cloud ] && printf "Cloud status: configured\\nServer: https://engram.example\\n'
+                           'Auth status: %s\\n" "$([ -n "$ENGRAM_CLOUD_TOKEN" ] && echo ready || echo missing)"\nexit 0\n')):
+            (bin_dir / name).write_text('#!/bin/sh\n' + script, encoding='utf-8', newline='\n')
+            (bin_dir / name).chmod(0o755)
+        (self.home / '.agent-harness').mkdir()
+        (self.home / '.agent-harness' / 'config.toml').write_text(
+            'engram_cloud_server = "https://engram.example"\n', encoding='utf-8', newline='\n')
+        self.env = {k: v for k, v in self.env.items() if k != 'ENGRAM_CLOUD_TOKEN'}
+        out = self.doctor(PATH=os.pathsep.join([str(bin_dir), '/usr/bin', '/bin']))
+        self.assertIn('auth ready', out)
+        self.assertNotIn('engram cloud is not ready', out)
+        self.assertNotIn('from-launchd', out)  # the token never reaches the report
+        # A token launchd has now does not help an engram serve that already started without it.
+        log = self.home / '.engram' / 'serve.err.log'
+        log.parent.mkdir()
+        log.write_text('2026/11/30 09:00:00 [autosync] started (server=https://engram.example)\n'
+                       '2026/11/30 11:09:59 [autosync] ERROR: cloud token is not configured; autosync disabled\n',
+                       encoding='utf-8')
+        out = self.doctor(PATH=os.pathsep.join([str(bin_dir), '/usr/bin', '/bin']))
+        self.assertIn('engram serve started without the cloud token', out)
+        log.write_text(log.read_text(encoding='utf-8') + '2026/11/30 12:00:00 [autosync] started (server=x)\n',
+                       encoding='utf-8')
+        self.assertNotIn('started without the cloud token', self.doctor(PATH=os.pathsep.join([str(bin_dir), '/usr/bin', '/bin'])))
+
     def test_copilot_hook_execution_is_reported_as_unverified(self):
         (self.home / '.copilot').mkdir()
         harness('install', '--home', str(self.home), '--agents', 'copilot')
