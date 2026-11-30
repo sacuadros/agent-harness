@@ -153,7 +153,7 @@ When `engram_cloud_server` is set, `install` gives Claude Code and Codex `ENGRAM
 
 ### Engram MCP server
 
-Engram's Claude plugin stopped shipping its MCP server in version 0.1.16. When no `engram` server is registered, or its entry has no command, `install` backs up `~/.claude.json` and registers one with `claude mcp add --scope user`, removing the broken entry first. If the `claude` CLI is not on PATH, it prints that command for you to run. `doctor` reports a missing server.
+Engram's Claude plugin stopped shipping its MCP server in version 0.1.16. When no `engram` server is registered, its entry has no command, or it does not start the way this PC needs (through `engram_mcp.sh` on a macOS PC with Engram cloud, `engram` itself otherwise), `install` backs up `~/.claude.json` and registers one with `claude mcp add --scope user`, removing the old entry first. An entry with a command of your own stays. If the `claude` CLI is not on PATH, it prints that command for you to run. `doctor` reports a missing server.
 
 ### Engram cloud token on macOS
 
@@ -164,7 +164,7 @@ security add-generic-password -s engram-cloud-token -a "$USER" -w   # prompts fo
 ```
 
 Then create a LaunchAgent at `~/Library/LaunchAgents/<your-label>.engram-token.plist` whose program runs
-`/bin/launchctl setenv ENGRAM_CLOUD_TOKEN "$(/usr/bin/security find-generic-password -s engram-cloud-token -w)"` with `RunAtLoad` set, and load it with `launchctl load`. Claude Code inherits the variable; Codex receives it through `env_vars` in its Engram MCP config, which the harness manages.
+`/bin/launchctl setenv ENGRAM_CLOUD_TOKEN "$(/usr/bin/security find-generic-password -s engram-cloud-token -w)"` with `RunAtLoad` set, and load it with `launchctl load`. An app opened later inherits the variable, and Codex receives it through `env_vars` in its Engram MCP config, which the harness manages. Claude opened at login can start before the LaunchAgent runs, so on a PC with `engram_cloud_server` `install` registers Claude's Engram MCP through `~/.claude/hooks/engram_mcp.sh`, which reads the token from launchd when it is missing; the MCP starts `engram serve`, which syncs with it.
 
 ### Engram cloud token on Windows
 

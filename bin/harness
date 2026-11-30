@@ -52,7 +52,7 @@ HOOKS = REPO / 'core' / 'hooks'
 PERMISSIONS = tomllib.loads((REPO / 'core' / 'permissions.toml').read_text(encoding='utf-8'))
 # Hook scripts each agent's hook config runs (Codex also calls the Claude copies).
 HOOK_SCRIPTS = {
-    '.claude/hooks': ('harness_guards.py', 'enforce_memory_graph.py', 'engram_auto_enroll.py'),
+    '.claude/hooks': ('harness_guards.py', 'enforce_memory_graph.py', 'engram_auto_enroll.py', 'engram_mcp.sh'),
     '.codex/hooks': ('engram_auto_enroll.py',),
 }
 
@@ -156,6 +156,7 @@ def fill(text, spec):
 
 HOOK_CONFIGS = {'claude': '.claude/settings.json', 'codex': '.codex/hooks.json'}
 AUTO_ENROLL = 'engram_auto_enroll.py'  # enrolls projects for cloud sync, so only PCs with a server get it
+ENGRAM_MCP = 'engram_mcp.sh'  # starts Claude's Engram MCP with the cloud token from launchd (macOS login race)
 HARNESS_SCRIPTS = {s for scripts in HOOK_SCRIPTS.values() for s in scripts}
 SELFTESTED = ('.claude/hooks/harness_guards.py', '.claude/hooks/enforce_memory_graph.py')
 
@@ -717,7 +718,10 @@ def outputs(home, agent=None, agents=None):
                 continue
             scripts = HOOK_SCRIPTS['.claude/hooks']
         for script in scripts:
-            if script == AUTO_ENROLL and not engram_cloud_env(home):
+            if script == AUTO_ENROLL and not engram_cloud_env(home) or script == ENGRAM_MCP and not (
+                    engram_mcp_script(home) or not shutil.which('claude')
+                    and engram_mcp_kind(home, claude_engram_entry(home)) == 'script'):
+                # kept while Claude still runs it and no claude CLI can switch the entry back
                 continue
             files[f'{folder}/{script}'] = (HOOKS / script).read_bytes()
     if 'codex' in agents:
@@ -759,11 +763,45 @@ def engram_mcp_commands(home):
         servers = json.loads(state.read_text(encoding='utf-8')).get('mcpServers') or {} if state.is_file() else {}
     except (OSError, ValueError):
         return None  # no plugin, or Claude is rewriting its own state file: leave it alone
-    if not engram or not plugin.get('installPath') or (Path(plugin['installPath']) / '.mcp.json').is_file() \
-            or isinstance(entry := servers.get('engram'), dict) and (entry.get('command') or entry.get('url')):
+    if not engram or not plugin.get('installPath') or (Path(plugin['installPath']) / '.mcp.json').is_file():
         return None
-    add = ['claude', 'mcp', 'add', '--transport', 'stdio', '--scope', 'user', 'engram', '--', engram, 'mcp', '--tools=agent']
+    entry = servers.get('engram')
+    kind = engram_mcp_kind(home, entry)
+    wanted = 'script' if engram_mcp_script(home) else 'direct'
+    if isinstance(entry, dict) and (entry.get('command') or entry.get('url')) and kind in (None, wanted):
+        return None  # the user's own entry, or already the form this PC needs
+    command = ['/bin/sh', str(home / '.claude' / 'hooks' / ENGRAM_MCP), engram] if wanted == 'script' else [engram]
+    add = ['claude', 'mcp', 'add', '--transport', 'stdio', '--scope', 'user', 'engram', '--', *command, 'mcp', '--tools=agent']
     return [add] if entry is None else [['claude', 'mcp', 'remove', '--scope', 'user', 'engram'], add]
+
+
+def engram_mcp_kind(home, entry):
+    """'direct' or 'script' for an Engram entry exactly as the harness writes it; None for any other, the user's own."""
+    if not isinstance(entry, dict) or entry.get('env') or not isinstance(entry.get('args'), list):
+        return None
+    command, args = entry.get('command'), entry['args']
+    engram_named = lambda path: isinstance(path, str) and Path(path).name in ('engram', 'engram.exe')
+    if engram_named(command) and args == ['mcp', '--tools=agent']:
+        return 'direct'
+    script = str(home / '.claude' / 'hooks' / ENGRAM_MCP)
+    if command == '/bin/sh' and len(args) == 4 and args[0] == script and engram_named(args[1]) \
+            and args[2:] == ['mcp', '--tools=agent']:
+        return 'script'
+    return None
+
+
+def claude_engram_entry(home):
+    """Claude Code's Engram MCP entry, or None when there is none or the state file cannot be read."""
+    try:
+        servers = json.loads((home / '.claude.json').read_text(encoding='utf-8')).get('mcpServers') or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    return servers.get('engram') if isinstance(servers, dict) else None
+
+
+def engram_mcp_script(home):
+    """Claude's Engram MCP goes through engram_mcp.sh on a macOS PC that syncs to Engram cloud."""
+    return sys.platform == 'darwin' and bool(engram_cloud_env(home))
 
 
 RETIRED = [line.strip() for line in (REPO / 'core' / 'retired.txt').read_text(encoding='utf-8').splitlines()
@@ -1411,9 +1449,16 @@ def doctor(home, agent=None):
         findings.append(f'sandbox_mode in {codex} keeps the harness credential profile off: '
                         'remove it and run install so the profile applies')
     if 'claude' in agents and (commands := engram_mcp_commands(home)):
-        problem = 'is not registered for Claude Code' if len(commands) == 1 else 'for Claude Code has no command'
-        findings.append(f'engram MCP {problem}, so its mem_* tools are missing '
-                        '(run `bin/harness install` and restart Claude Code)')
+        entry = claude_engram_entry(home)
+        if len(commands) == 1:
+            problem = 'is not registered for Claude Code, so its mem_* tools are missing'
+        elif not (isinstance(entry, dict) and entry.get('command')):
+            problem = 'for Claude Code has no command, so its mem_* tools are missing'
+        elif engram_mcp_script(home):
+            problem = 'for Claude Code must start through engram_mcp.sh, or Engram cloud sync misses the token at login'
+        else:
+            problem = 'for Claude Code still starts through engram_mcp.sh, which this PC no longer installs'
+        findings.append(f'engram MCP {problem} (run `bin/harness install` and restart Claude Code)')
     if 'codex' in agents:
         findings += untrusted_codex_hooks(home)
         try:

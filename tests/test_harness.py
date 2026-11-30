@@ -1706,6 +1706,103 @@ class EngramMcp(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    @unittest.skipIf(os.name == 'nt', 'a macOS shell script')
+    def test_mcp_script_takes_the_cloud_token_from_launchd_when_missing(self):
+        # Claude opened at login can start before the LaunchAgent publishes the token, so the script waits for it.
+        bin_dir, real = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        fakes = ((bin_dir, 'launchctl', 'n=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"\n'
+                                        '[ "$n" -ge 1 ] && [ "$1 $2" = "getenv ENGRAM_CLOUD_TOKEN" ] && echo from-launchd\n'),
+                 (bin_dir, 'engram', 'echo planted\n'),  # an engram earlier on PATH must not get the token
+                 (real, 'engram', 'echo "${ENGRAM_CLOUD_TOKEN:-none} $*"\n'))
+        for folder, name, script in fakes:
+            (folder / name).write_text('#!/bin/sh\n' + script, encoding='utf-8', newline='\n')
+            (folder / name).chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k != 'ENGRAM_CLOUD_TOKEN'}
+        env.update(PATH=os.pathsep.join([str(bin_dir), '/usr/bin', '/bin']), COUNT=str(bin_dir / 'count'))
+        script = REPO / 'core' / 'hooks' / 'engram_mcp.sh'
+        for token, expected in ((None, 'from-launchd mcp --tools=agent'), ('mine', 'mine mcp --tools=agent')):
+            run_env = {**env, 'ENGRAM_CLOUD_TOKEN': token} if token else env
+            result = subprocess.run(['/bin/sh', str(script), str(real / 'engram'), 'mcp', '--tools=agent'],
+                                    capture_output=True, encoding='utf-8', env=run_env, timeout=30)
+            self.assertEqual(result.stdout.strip(), expected, result.stderr)
+
+    def claude_that_stores_the_entry(self, entry):
+        # This fake `claude mcp` keeps what `add` was given, so a second install sees the real result.
+        (self.home / '.claude.json').write_text(json.dumps({'mcpServers': {'engram': entry}}), encoding='utf-8')
+        fake = self.engram.parent / 'claude'
+        fake.write_text(
+            f'#!{sys.executable}\nimport json, os, sys\n'
+            'home = os.environ["HOME"]\n'
+            'open(os.path.join(home, "claude-args"), "a").write(" ".join(sys.argv[1:]) + "\\n")\n'
+            'state = os.path.join(home, ".claude.json")\n'
+            'data = json.load(open(state))\n'
+            'if sys.argv[2] == "remove": data["mcpServers"].pop("engram", None)\n'
+            'if sys.argv[2] == "add":\n'
+            '    cmd = sys.argv[sys.argv.index("--") + 1:]\n'
+            '    data["mcpServers"]["engram"] = {"type": "stdio", "command": cmd[0], "args": cmd[1:]}\n'
+            'json.dump(data, open(state, "w"))\n', encoding='utf-8', newline='\n')
+        fake.chmod(0o755)
+
+    def cloud_server(self):
+        (self.home / '.agent-harness').mkdir(exist_ok=True)
+        (self.home / '.agent-harness' / 'config.toml').write_text(
+            'engram_cloud_server = "https://engram.example"\n', encoding='utf-8', newline='\n')
+
+    def engram_entry(self):
+        return json.loads((self.home / '.claude.json').read_text(encoding='utf-8'))['mcpServers']['engram']
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'launchd and its login race are macOS only')
+    def test_cloud_sync_routes_the_claude_mcp_through_the_token_script(self):
+        self.claude_that_stores_the_entry({'type': 'stdio', 'command': 'engram', 'args': ['mcp', '--tools=agent']})
+        self.cloud_server()
+        self.assertIn('engram MCP for Claude Code must start through engram_mcp.sh', self.run_harness('doctor'))
+        self.run_harness('install')
+        script = self.home / '.claude' / 'hooks' / 'engram_mcp.sh'
+        self.assertEqual(script.read_bytes(), (REPO / 'core' / 'hooks' / 'engram_mcp.sh').read_bytes())
+        entry = self.engram_entry()
+        self.assertEqual((entry['command'], entry['args']), ('/bin/sh', [str(script), str(self.engram), 'mcp', '--tools=agent']))
+        self.assertIn('no changes', self.run_harness('install'))
+
+    def test_without_cloud_sync_the_claude_mcp_runs_engram_itself(self):
+        script = self.home / '.claude' / 'hooks' / 'engram_mcp.sh'
+        self.claude_that_stores_the_entry({'type': 'stdio', 'command': '/bin/sh', 'args': [str(script), str(self.engram), 'mcp', '--tools=agent']})
+        self.run_harness('install')
+        self.assertFalse(script.exists())
+        entry = self.engram_entry()
+        self.assertEqual((entry['command'], entry['args']), (str(self.engram), ['mcp', '--tools=agent']))
+        self.assertIn('no changes', self.run_harness('install'))
+
+    def test_an_engram_entry_with_another_command_stays(self):
+        mine = {'type': 'stdio', 'command': 'docker', 'args': ['run', 'engram', 'mcp']}
+        self.claude_that_stores_the_entry(mine)
+        self.cloud_server()
+        self.run_harness('install')
+        self.assertEqual(self.engram_entry(), mine)
+        self.assertFalse((self.home / 'claude-args').exists())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'launchd and its login race are macOS only')
+    def test_an_engram_entry_with_its_own_settings_stays(self):
+        mine = {'type': 'stdio', 'command': 'engram', 'args': ['mcp', '--tools=all'], 'env': {'FOO': '1'}}
+        self.claude_that_stores_the_entry(mine)
+        self.cloud_server()
+        self.run_harness('install')
+        self.assertEqual(self.engram_entry(), mine)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'launchd and its login race are macOS only')
+    def test_script_stays_while_claude_still_runs_it(self):
+        # Without the claude CLI the entry cannot be switched back, so retiring the script would break the MCP.
+        self.claude_that_stores_the_entry({'type': 'stdio', 'command': 'engram', 'args': ['mcp', '--tools=agent']})
+        self.cloud_server()
+        self.run_harness('install')
+        (self.home / '.agent-harness' / 'config.toml').write_text('', encoding='utf-8')
+        (self.engram.parent / 'claude').unlink()
+        self.run_harness('install')
+        self.assertTrue((self.home / '.claude' / 'hooks' / 'engram_mcp.sh').is_file())
+
+    def test_doctor_survives_a_malformed_engram_entry(self):
+        (self.home / '.claude.json').write_text('{"mcpServers": {"engram": "oops"}}', encoding='utf-8')
+        self.assertIn('engram MCP for Claude Code has no command', self.run_harness('doctor'))
+
     def test_install_registers_the_engram_mcp_once(self):
         self.assertIn('would register the Engram MCP', self.run_harness('install', '--dry-run'))
         self.assertFalse((self.home / 'claude-args').exists())
