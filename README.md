@@ -164,7 +164,7 @@ security add-generic-password -s engram-cloud-token -a "$USER" -w   # prompts fo
 ```
 
 Then create a LaunchAgent at `~/Library/LaunchAgents/<your-label>.engram-token.plist` whose program runs
-`/bin/launchctl setenv ENGRAM_CLOUD_TOKEN "$(/usr/bin/security find-generic-password -s engram-cloud-token -w)"` with `RunAtLoad` set, and load it with `launchctl load`. An app opened later inherits the variable, and Codex receives it through `env_vars` in its Engram MCP config, which the harness manages. Claude opened at login can start before the LaunchAgent runs, so on a PC with `engram_cloud_server` `install` registers Claude's Engram MCP through `~/.claude/hooks/engram_mcp.sh`, which reads the token from launchd when it is missing; the MCP starts `engram serve`, which syncs with it.
+`/bin/launchctl setenv ENGRAM_CLOUD_TOKEN "$(/usr/bin/security find-generic-password -s engram-cloud-token -w)"; /usr/bin/open -a Claude` with `RunAtLoad` set, and load it with `launchctl load`. An app opened later inherits the variable, and Codex receives it through `env_vars` in its Engram MCP config, which the harness manages. Remove Claude from Login Items (System Settings > General > Login Items) and untick "Reopen windows when logging back in" when you log out, so the LaunchAgent is what opens Claude at login. A Claude opened before the token is set passes no token to the Engram plugin's SessionStart hook, which starts `engram serve` when none is running, and that server syncs nothing until Claude restarts. On a PC with `engram_cloud_server`, `install` also registers Claude's Engram MCP through `~/.claude/hooks/engram_mcp.sh`, which reads the token from launchd when it is missing.
 
 ### Engram cloud token on Windows
 
