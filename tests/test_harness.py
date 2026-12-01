@@ -521,6 +521,12 @@ class Install(unittest.TestCase):
         self.assertEqual([b.read_text(encoding='utf-8') for b in backups], ['hand edit\n'])
         self.assertEqual(installed.read_text(encoding='utf-8'), harness('render', 'claude'))
 
+    def test_records_the_checkout_version(self):
+        harness('install', '--home', str(self.home))
+        described = subprocess.run(['git', '-C', str(REPO), 'describe', '--tags', '--always', '--dirty'],
+                                   capture_output=True, encoding='utf-8', check=True).stdout
+        self.assertEqual((self.home / '.agent-harness' / 'version').read_text(encoding='utf-8'), described)
+
     @unittest.skipUnless((HOME / '.claude' / 'CLAUDE.md').is_file(), 'no installed harness')
     def test_dry_run_on_this_pc_reports_no_changes(self):
         self.assertIn('no changes', harness('install', '--dry-run'))
@@ -1977,6 +1983,13 @@ class Doctor(unittest.TestCase):
         log.write_text(log.read_text(encoding='utf-8') + '2026/11/30 12:00:00 [autosync] started (server=x)\n',
                        encoding='utf-8')
         self.assertNotIn('started without the cloud token', self.doctor(PATH=os.pathsep.join([str(bin_dir), '/usr/bin', '/bin'])))
+
+    def test_reports_an_install_from_another_version(self):
+        (self.home / '.agent-harness').mkdir()
+        (self.home / '.agent-harness' / 'version').write_text('v0.0.1\n', encoding='utf-8')
+        out = self.doctor()
+        self.assertIn('harness installed from v0.0.1, checkout is at ', out)
+        self.assertIn('(run bin/harness install)', out)
 
     def test_copilot_hook_execution_is_reported_as_unverified(self):
         (self.home / '.copilot').mkdir()

@@ -602,6 +602,20 @@ def write_record(home, rels):
     record_file(home).write_text(json.dumps(sorted(rels), indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
+def version_file(home):
+    return home / '.agent-harness' / 'version'
+
+
+def checkout_version():
+    """`git describe` of this checkout, such as v1.0.0-2-gabc1234-dirty; None outside a git checkout."""
+    try:
+        result = subprocess.run(['git', '-C', str(REPO), 'describe', '--tags', '--always', '--dirty'],
+                                capture_output=True, encoding='utf-8', errors='replace', timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 and result.stdout.strip() else None
+
+
 def stale(home, files, agent=None, agents=None):
     """Paths to clear: the retired copies, plus recorded files this version no longer installs."""
     old = retiring(home, {agent} if agent else agents)
@@ -910,6 +924,8 @@ def install(home, dry_run=False, agent=None, agents=None):
         whole = {rel for rel in (recorded(home) | set(files)) - MERGED if os.path.lexists(home / rel)}
         if whole != recorded(home):
             write_record(home, whole)
+        if version := checkout_version():
+            version_file(home).write_text(version, encoding='utf-8', newline='\n')
     if not changed:
         print('no changes')
 
@@ -1410,6 +1426,12 @@ def doctor(home, agent=None):
         seen.add(entry)
     findings += [f'duplicate PATH entry: {entry} (added twice by your shell startup files)'
                  for entry in duplicates]
+    if version_file(home).is_file() and (checkout := checkout_version()):
+        installed = version_file(home).read_text(encoding='utf-8').strip()
+        print(f'harness: installed {installed}, checkout {checkout.strip()}')
+        if installed != checkout.strip():
+            findings.append(f'harness installed from {installed}, checkout is at {checkout.strip()} '
+                            '(run bin/harness install)')
     binary, claude, codex, update = engram_versions(home)
     print(f'engram: binary {binary or "not found"}, claude plugin {claude or "-"}, codex plugin {codex or "-"}')
     # Claude and Codex ship separate Engram plugins; compare each with its own marketplace.

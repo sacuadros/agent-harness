@@ -222,6 +222,8 @@ In Windows PowerShell:
 git pull; if ($?) { py -3 bin/harness install }; if ($?) { py -3 bin/harness check }
 ```
 
+Releases are git tags in SemVer, starting at `v1.0.0`. The commit types decide the next number: a breaking change raises the major, a `feat` the minor, and a `fix` the patch. To pin a machine to a release, check out its tag before `install`. `install` writes `git describe --tags --always --dirty` to `~/.agent-harness/version`, such as `v1.0.0` or `v1.0.0-2-gabc1234` for two commits after it, and `doctor` reports a machine installed from a version other than the checkout's.
+
 `install` also removes what newer versions stopped shipping. It records the files it writes in `~/.agent-harness/installed.json` and moves those the repository no longer has to the backup folder; until then, `check` reports them as stale. A machine without that record gets one on its first install, so cleanup starts with the next change.
 
 ## Backups and rollback
