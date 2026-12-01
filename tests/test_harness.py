@@ -1987,7 +1987,8 @@ class Doctor(unittest.TestCase):
     def test_reports_an_install_from_another_version(self):
         (self.home / '.agent-harness').mkdir()
         (self.home / '.agent-harness' / 'version').write_text('v0.0.1\n', encoding='utf-8')
-        out = self.doctor()
+        git = Path(shutil.which('git')).parent  # Windows has no /usr/bin, where the default PATH finds git
+        out = self.doctor(PATH=os.pathsep.join([str(git), '/usr/bin', '/bin']))
         self.assertIn('harness installed from v0.0.1, checkout is at ', out)
         self.assertIn('(run bin/harness install)', out)
 
