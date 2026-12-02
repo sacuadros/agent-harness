@@ -293,7 +293,8 @@ def decision(kind, reason):
 def commit_subject(cmd):
     """First line of the first -m message, or None when the message comes from elsewhere."""
     m = re.search(r'\s(?:-[a-zA-Z]*m|--message)(?:=|\s+)(.*)', cmd, re.S)  # -m, -am, -qm
-    if not m:
+    # ponytail: a separator quoted inside an earlier argument (--author "a;b") also hides the -m
+    if not m or re.search(r'[;&|\n]', cmd[:m.start()]):  # that -m belongs to a later command (git tag -m)
         return None
     body = re.sub(r'^\s*["\']?\$\(\s*cat\s*<<-?\s*["\']?(\w+)["\']?\s*\n', '', m.group(1))
     for line in body.splitlines():
@@ -352,7 +353,7 @@ def _bash_decision(cmd, cwd=None):
         if ATTRIBUTION.search(cmd):
             return decision('deny', 'Regla global: los commits no llevan Co-Authored-By ni '
                                     'atribución a IA. Quita esas líneas.')
-        subject = commit_subject(cmd[commit.start():])  # ignore -m of earlier commands (python3 -m)
+        subject = commit_subject(cmd[commit.end():])  # ignore -m of earlier commands (python3 -m)
         if subject is not None and not CONVENTIONAL.match(subject):
             return decision('deny', f'Regla global: usa Conventional Commits '
                                     f'(tipo(scope): resumen). Asunto recibido: "{subject[:80]}"')
@@ -452,6 +453,10 @@ def selftest():
     assert bash('python3 -m unittest t && git commit -m "wip"') == 'deny'
     assert bash('git commit -qm "update stuff"') == 'deny'
     assert bash('git commit -am "chore: bump"') is None
+    # A -m after the commit's own arguments belongs to the next command, such as a tag message.
+    assert bash('git commit -m "fix: ok" && git tag -a v1.0.1 -m "v1.0.1"') is None
+    assert bash('git commit -F msg.txt && git tag -a v1.0.1 -m "v1.0.1"') is None
+    assert bash('git commit -m "wip" && git tag -a v1.0.1 -m "v1.0.1"') == 'deny'
     assert bash('git push origin main') is None  # the instructions hold a push until the user asks
     assert bash('git -C ../repo push origin x') is None
     # A push that rewrites or deletes remote history still asks, wherever the flag sits.
