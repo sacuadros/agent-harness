@@ -28,13 +28,13 @@ Use it for:
 | Keep tests with code | Tests belong in the same commit as the behavior they verify. |
 | Keep docs with the user-visible change | Docs belong with the feature or workflow they explain. |
 | Tell a story | A reviewer should understand why each commit exists from its diff and message. |
-| Future PR-ready | Each commit should be a candidate chained PR when the change grows. |
+| Future PR-ready | Each commit could become its own chained PR if the change grows. |
 | Size guard | If the planned change will exceed ~400 authored changed lines, plan commits as stacked PR slices before implementation. |
 | Budget is not code-golf | Never shrink a diff by deleting comments, blank lines, docs, or tests, or by compressing code, to fit the ~400-line review budget. Slice by work unit or report the overage. |
 
 ## Work Unit Checklist
 
-Before committing, confirm from evidence already gathered for this candidate; rerun nothing it already covers:
+Before committing, confirm from evidence already gathered for this change; rerun nothing it already covers:
 
 - [ ] The commit has one clear purpose.
 - [ ] The repo still makes sense after applying only this commit.

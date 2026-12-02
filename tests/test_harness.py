@@ -131,16 +131,21 @@ class SliceFlowPacing(unittest.TestCase):
 
     def test_delivery_reuses_evidence_instead_of_verifying_again(self):
         for agent, text in renders():
-            self.assertIn('reuses the checks already run on that exact candidate', text, agent)
-            self.assertNotIn('revalidate the intended candidate', text, agent)
+            self.assertIn('reuses the checks already run on that exact change', text, agent)
+            self.assertNotIn('candidate', text, agent)  # agents echoed it to users as "el candidato"
             self.assertIn('watch CI only when asked', text, agent)
         pair = (REPO / 'core' / 'skills' / 'pair' / 'SKILL.md').read_text(encoding='utf-8')
         self.assertNotIn('then the suite once', pair)  # the suite runs per slice, not per test
 
+    def test_persona_keeps_harness_vocabulary_out_of_replies(self):
+        for agent, text in renders():
+            self.assertIn('working vocabulary, not words for the user', text, agent)
+            self.assertIn('written natively, not translated word for word', text, agent)
+
     def test_rendered_instructions_stay_under_the_size_budget(self):
         for agent, text in renders():
-            # About 22,800 before the trim. Deduplication alone reached about 20,000; going lower means dropping rules.
-            self.assertLessEqual(len(text), 20350, agent)
+            # About 22,800 before the trim. Deduplication alone reached about 20,000; going lower means dropping rules. Raised by 150 for the persona rule on harness jargon.
+            self.assertLessEqual(len(text), 20500, agent)
 
     def test_skills_do_not_wait_or_commit_on_their_own(self):
         skills = REPO / 'core' / 'skills'

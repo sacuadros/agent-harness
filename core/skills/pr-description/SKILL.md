@@ -7,7 +7,7 @@ description: "Write a pull request description a reviewer can check quickly: wha
 
 Write the description; do not open the pull request. Opening one needs the user's approval for the destination and the operation.
 
-Use only evidence from the exact candidate: the final diff and the checks already run on it. Rerun nothing they cover.
+Use only evidence from the exact change being delivered: the final diff and the checks already run on it. Rerun nothing they cover.
 
 ## Sections, in this order
 
