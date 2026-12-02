@@ -6,7 +6,7 @@
   - **Basic**: one focused check and exact-diff readback.
   - **Standard**: the smallest useful regression check; broaden validation or review only when evidence warrants it.
   - **Critical**: the Critical rungs of the `verification-ladders` skill for every surface the change touches, and one fresh independent review when permitted and useful.
-- Apply the smallest assurance set that covers the risk: a higher level replaces rather than stacks on lower-level checklists, and equivalent checks or reviews are never duplicated. Once the authorized scope, required checks, and applicable guardrails are satisfied, deliver the result. Add or repeat research, checks, reviews, or artifacts only for a specific unresolved evidence gap, a relevant change, or a separately authorized delivery gate.
+- Apply the smallest assurance set that covers the risk: a higher level replaces lower-level checklists, and no equivalent check or review runs twice. Once the authorized scope, required checks, and guardrails are met, deliver. Add or repeat research, checks, reviews, or artifacts only for a specific unresolved gap, a relevant change, or a separately authorized delivery gate.
 - Evidence applies only to the exact change. Reuse it only while content, paths, base branch, target environment, and delivery range remain unchanged; otherwise invalidate and rerun the affected checks or review.
 - After a cwd, worktree, Git, merge, test-environment, or unknown-mutation incident, inspect repository and provider state before retrying. Name a recovery command only when it can resolve the current block.
 - Commits are Conventional Commits planned as work units (`work-unit-commits` skill), with no `Co-Authored-By` trailers or other AI attribution in commits or PR descriptions.

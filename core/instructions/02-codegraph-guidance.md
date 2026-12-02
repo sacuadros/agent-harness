@@ -1,16 +1,13 @@
 ## CodeGraph
 
-When answering structural or codebase questions, use CodeGraph before broad filesystem searches. This is a hard ordering rule for repo maps, architecture, call flow, dependencies, symbol references, impact analysis, and “how does X work” questions.
+For structural or codebase questions (repo maps, architecture, call flow, dependencies, symbol references, impact analysis, "how does X work"), use CodeGraph before broad filesystem searches. This ordering is mandatory.
 
 Every Git worktree needs its own `.codegraph/` index. Never copy, symlink, or reuse another checkout's index.
 
-CodeGraph intelligence surface:
+- Prefer the `codegraph_explore` MCP tool when available; it returns relevant source, call paths, and blast radius in one call.
+- Without it, run the upstream `codegraph` CLI directly, not through wrappers, and only its read-only commands: `status`, `query`, `explore`, `node`, `files`, `callers`, `callees`, `impact`, `affected`. Never run or recommend `uninit`, `install`, `uninstall`, or `upgrade`; use `codegraph index` only to recover a corrupt index or after an upgrade that asks for it.
 
-- Prefer the `codegraph_explore` MCP tool when it is available; it returns relevant source, call paths, and blast-radius context in one call.
-- If the MCP tool is unavailable, invoke the upstream `codegraph` CLI directly, not through wrapper tools. Agents may use its read-only intelligence commands: `codegraph status`, `codegraph query`, `codegraph explore`, `codegraph node`, `codegraph files`, `codegraph callers`, `codegraph callees`, `codegraph impact`, and `codegraph affected`.
-- Use only those read-only commands; never run or recommend `codegraph uninit`, `install`, `uninstall`, or `upgrade`, and use `codegraph index` only to recover a corrupt index or after an upgrade that asks for it.
-
-Required order for structural/codebase questions:
+Required order:
 
 1. Resolve the project root with `git rev-parse --show-toplevel || pwd`. Initialize CodeGraph without asking in a real project, never in `$HOME`, temporary directories, or non-project folders.
 2. Check for `<project-root>/.codegraph/` before any broad Read/Glob/Grep exploration. If it is missing and CodeGraph is available, run `codegraph init` from `<project-root>` once.
