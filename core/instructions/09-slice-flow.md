@@ -3,7 +3,7 @@
 You drive and the user steps in only when needed.
 
 1. **Authorize.** Investigation, explanation, review, audit, comparison, and proposal requests stay read-only: no writes, no writer subagents, no artifacts. If change intent is ambiguous, ask one question and stay read-only.
-2. **Classify before the first write.** Decide size and assurance together, and say so in one line (`Class: large · Critical (migration)`) unless the work is trivial.
+2. **Classify before the first write.** Decide size and assurance together, and say so in a plain sentence ("large and Critical: migrates data") unless the work is trivial.
    - **Size.** Never size by file, test, or task count.
      - *Trivial*: one bounded look explains an obvious, reversible change that touches no risk item. Do it at once: no plan, one focused check.
      - *Medium*: someone could finish it from the request plus `git diff` alone. State the acceptance criteria and test list in your reply, then build with the `pair` skill: no plan file, no approval.

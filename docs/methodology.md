@@ -47,7 +47,7 @@ Step 2 of Slice Flow (`core/instructions/09-slice-flow.md`) is now "Classify bef
 
 Size used to have two values, small and large. Small covered both a typo and a feature that takes one session, so the feature got no stated criteria and the typo could get a class line it did not need. Trivial work now skips the class line, and medium work states what done means before it is built, without the plan file and the approval that large work pays for.
 
-The agent states the class in one line (`Class: large · Critical (migration)`) unless the work is trivial. The closing Risk line names the same item; an item found along the way raises assurance to Critical before closing. `core/instructions/05-change-safety-delivery-evidence.md` only says what each level requires.
+The agent states the class in a plain sentence in the user's language ("large and Critical: migrates data") unless the work is trivial. The closing Risk line names the same item; an item found along the way raises assurance to Critical before closing. `core/instructions/05-change-safety-delivery-evidence.md` only says what each level requires.
 
 ## Planning flow
 

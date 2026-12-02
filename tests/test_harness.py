@@ -137,6 +137,11 @@ class SliceFlowPacing(unittest.TestCase):
         pair = (REPO / 'core' / 'skills' / 'pair' / 'SKILL.md').read_text(encoding='utf-8')
         self.assertNotIn('then the suite once', pair)  # the suite runs per slice, not per test
 
+    def test_class_is_said_in_a_plain_sentence(self):
+        for agent, text in renders():
+            self.assertNotIn('`Class:', text, agent)
+            self.assertIn('say so in a plain sentence', text, agent)
+
     def test_persona_keeps_harness_vocabulary_out_of_replies(self):
         for agent, text in renders():
             self.assertIn('working vocabulary, not words for the user', text, agent)
