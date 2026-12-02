@@ -45,6 +45,25 @@ Before committing, confirm from evidence already gathered for this change; rerun
 - [ ] Rollback boundary names the exact files/behavior removable without unrelated work.
 - [ ] The commit message explains the outcome, not the file list.
 
+## Commit message
+
+Write for a teammate who has not seen this session and reads the commit months later in `git log`.
+
+- **Subject.** A Conventional Commit in the imperative, under 72 characters, that names the change in behavior: `fix(auth): reject expired refresh tokens`, not `fix: update auth files`.
+- **Body.** Skip it only when the subject says everything. Otherwise write short paragraphs of full sentences, wrapped at 72 columns: the problem or request behind the change, what the change does about it, and what the reader needs that the diff does not show, such as a limit, a changed default, or a follow-up.
+- **Plain words.** No harness vocabulary (slice, assurance, evidence, Risk line), no references to the conversation ("as discussed", "per the user"), and no file-by-file list the diff already shows.
+- **Language.** Use the language of the repository's history, or English when it has none.
+- Apply `unslop` to the message before committing.
+
+```text
+fix(guards): read only the commit's own -m as its subject
+
+A commit chained to a tag (git commit -F msg && git tag -a v1 -m "v1")
+was denied because the guard took the tag message as the commit
+subject. The guard now stops at the first shell separator after
+`commit`.
+```
+
 ## Split Examples
 
 | Weak split | Better work-unit split |

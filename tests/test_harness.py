@@ -152,6 +152,14 @@ class SliceFlowPacing(unittest.TestCase):
             # About 22,800 before the trim. Deduplication alone reached about 20,000; going lower means dropping rules. Raised by 150 for the persona rule on harness jargon.
             self.assertLessEqual(len(text), 20500, agent)
 
+    def test_commit_and_pr_text_is_written_for_a_reader_outside_the_session(self):
+        skills = REPO / 'core' / 'skills'
+        for name in ('work-unit-commits', 'pr-description'):
+            text = (skills / name / 'SKILL.md').read_text(encoding='utf-8')
+            self.assertIn('has not seen this session', text, name)
+            self.assertIn('`unslop`', text, name)
+        self.assertIn('## Commit message', (skills / 'work-unit-commits' / 'SKILL.md').read_text(encoding='utf-8'))
+
     def test_skills_do_not_wait_or_commit_on_their_own(self):
         skills = REPO / 'core' / 'skills'
         self.assertIn('This is the only checkpoint before building', (skills / 'backlog' / 'SKILL.md').read_text(encoding='utf-8'))

@@ -26,5 +26,7 @@ Use only evidence from the exact change being delivered: the final diff and the 
 
 - Never invent evidence. When a screenshot or a "before" cannot be captured, say what is missing and why.
 - Capture the "before" from the base branch, not from memory.
+- Write for a reviewer who has not seen this session: full sentences with correct grammar, in the language of the repository's existing PRs. Say what harness terms mean or leave them out, since a reviewer does not know what a slice or an assurance level is.
+- Apply `unslop` to the description before handing it over.
 - No AI attribution in the description.
 - Keep it short. A reviewer should reach the Human review line without scrolling past a wall of text.
