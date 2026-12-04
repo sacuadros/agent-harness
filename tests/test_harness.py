@@ -608,15 +608,19 @@ class Flow(unittest.TestCase):
 
 
 class Render(unittest.TestCase):
+    @staticmethod
+    def as_this_pc_chose(agent):
+        """The render for the flow and the variant (full or lean) in this PC's own config."""
+        chosen = load_harness()
+        return harness('render', agent, '--flow', chosen.flow_of(HOME), *(['--lean'] if chosen.lean_of(HOME) else []))
+
     @unittest.skipUnless((HOME / '.claude' / 'CLAUDE.md').is_file(), 'no installed CLAUDE.md')
     def test_claude_matches_installed(self):
-        self.assertEqual(harness('render', 'claude', '--flow', load_harness().flow_of(HOME)),
-                         (HOME / '.claude' / 'CLAUDE.md').read_text(encoding='utf-8'))
+        self.assertEqual(self.as_this_pc_chose('claude'), (HOME / '.claude' / 'CLAUDE.md').read_text(encoding='utf-8'))
 
     @unittest.skipUnless((HOME / '.codex' / 'AGENTS.md').is_file(), 'no installed AGENTS.md')
     def test_codex_matches_installed(self):
-        self.assertEqual(harness('render', 'codex', '--flow', load_harness().flow_of(HOME)),
-                         (HOME / '.codex' / 'AGENTS.md').read_text(encoding='utf-8'))
+        self.assertEqual(self.as_this_pc_chose('codex'), (HOME / '.codex' / 'AGENTS.md').read_text(encoding='utf-8'))
 
 
 class Install(unittest.TestCase):
