@@ -17,7 +17,6 @@ vars = { lead = "main session" }
 
 [codex]
 description = "Proactive fresh-review role for a completed Critical diff when permitted and useful, or for Standard assurance when evidence warrants it. Do not duplicate a review owned by Codex Security."
-model = "gpt-6.1-sol"
 model_reasoning_effort = "high"
 vars = { lead = "primary agent" }
 

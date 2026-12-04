@@ -132,8 +132,8 @@ def claude_subagent(source, spec):
 
 def codex_subagent(source, spec):
     lines = [f'{key} = {json.dumps(value)}' for key, value in (
-        ('name', source['name']), ('description', spec['description']), ('model', spec['model']),
-        ('model_reasoning_effort', spec['model_reasoning_effort']))]  # Codex ignores sandbox_mode here
+        ('name', source['name']), ('description', spec['description']), ('model', spec.get('model')),
+        ('model_reasoning_effort', spec['model_reasoning_effort'])) if value]  # no model: the selected one. Codex ignores sandbox_mode here
     return '\n'.join(lines) + f'\ndeveloper_instructions = """\n{fill(source["prompt"], spec)}"""\n'
 
 

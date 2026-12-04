@@ -8,8 +8,8 @@
 
 Codex (~/.codex/hooks.json): `bash --codex` drops "ask" results, which Codex rejects; the
 prompt cases live in ~/.codex/rules/default.rules. `backup` also reads apply_patch input.
-Copilot has no matcher and starts a shell per hook, so `bash --copilot` runs before every
-tool call and does both jobs in one process.
+Copilot starts a shell per hook, so `bash --copilot` does both jobs in one process. Its matcher
+skips the tools with nothing to check here: reads, searches, questions, todos, subagent launches.
 
 Run with `selftest` to check the rules. Fails closed: any unexpected error denies the action.
 Limit: Bash commands that write global config (sed -i, redirects) are not backed up."""

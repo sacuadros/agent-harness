@@ -4,8 +4,9 @@
     "preToolUse": [
       {
         "type": "command",
+        "matcher": "(?!(?:view|grep|rg|glob|web_fetch|web_search|ask_user|update_todo|task)$).*",
         "args": ["{claude_hooks}/harness_guards.py", "bash", "--copilot"],
-        "timeoutSec": 5
+        "timeoutSec": 30
       }
     ],
     "agentStop": [

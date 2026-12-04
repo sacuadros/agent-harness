@@ -44,7 +44,8 @@
           "type": "command",
           "command": "{python}",
           "args": ["{claude_hooks}/harness_guards.py", "bash", "--codex"],
-          "timeout": 5
+          "timeout": 15,
+          "onFailure": "block"
         }
       ]
     },
@@ -55,7 +56,8 @@
           "type": "command",
           "command": "{python}",
           "args": ["{claude_hooks}/harness_guards.py", "mcp", "--codex"],
-          "timeout": 5
+          "timeout": 15,
+          "onFailure": "block"
         }
       ]
     },
@@ -66,7 +68,8 @@
           "type": "command",
           "command": "{python}",
           "args": ["{claude_hooks}/harness_guards.py", "backup"],
-          "timeout": 5
+          "timeout": 15,
+          "onFailure": "block"
         }
       ]
     }

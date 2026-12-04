@@ -718,6 +718,14 @@ class Subagents(unittest.TestCase):
         for name in self.NAMES:
             self.assertNotIn('sandbox_mode', (self.home / f'.codex/agents/{name}.toml').read_text(encoding='utf-8'))
 
+    def test_codex_worker_and_reviewer_run_on_the_selected_model(self):
+        # A pinned model ages with every Codex release; the test runner keeps its smaller one.
+        for name in ('implementation-worker', 'independent-reviewer'):
+            agent = tomllib.loads((self.home / f'.codex/agents/{name}.toml').read_text(encoding='utf-8'))
+            self.assertNotIn('model', agent, name)
+            self.assertIn('model_reasoning_effort', agent, name)
+        self.assertIn('model', tomllib.loads((self.home / '.codex/agents/test-runner.toml').read_text(encoding='utf-8')))
+
     def test_claude_subagents_cannot_spawn_subagents(self):
         settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
         self.assertEqual(settings['env']['CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH'], '1')
@@ -834,12 +842,15 @@ class Hooks(unittest.TestCase):
         self.assertEqual(tomllib.loads(codex.read_text(encoding='utf-8'))['mcp_servers']['engram']['env'], {'Y': '2'})
 
     def test_policy_hooks_block_when_they_fail(self):
-        # Claude blocks when the guard cannot run; the guard itself denies when it errors.
+        # Claude Code and Codex (0.173.0+) block when the guard cannot run; the guard itself denies when it errors.
         self.install()
-        data = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
-        for hook in (h for entries in data['hooks'].values() for entry in entries for h in entry['hooks']):
-            guard = any(arg.endswith('harness_guards.py') for arg in hook['args'])
-            self.assertEqual(hook.get('onFailure'), 'block' if guard else None, hook['args'])
+        for rel in ('.claude/settings.json', '.codex/hooks.json'):
+            data = json.loads((self.home / rel).read_text(encoding='utf-8'))
+            for hook in (h for entries in data['hooks'].values() for entry in entries for h in entry['hooks']):
+                guard = 'harness_guards.py' in ' '.join([hook['command'], *hook.get('args', [])])
+                self.assertEqual(hook.get('onFailure'), 'block' if guard else None, (rel, hook))
+                if guard:  # a guard that blocks on a timeout needs room for a cold interpreter start
+                    self.assertGreaterEqual(hook['timeout'], 15, (rel, hook))
         guard = REPO / 'core/hooks/harness_guards.py'
         for args in (['bash'], ['bash', '--codex'], ['mcp'], ['backup'], ['bash', '--copilot']):
             with self.subTest(args=args):
@@ -1160,8 +1171,15 @@ class Copilot(unittest.TestCase):
         guard = f'{self.home.as_posix()}/.claude/hooks/enforce_memory_graph.py'
         self.assertEqual(len(stop), 1)
         self.assertIn(f'{guard} evidence --copilot', stop[0])
-        # Copilot has no matcher and starts a shell per hook, so one process guards every tool call.
         self.assertEqual(len(commands), 1)
+        # The guard has nothing to check in a read or a search, so those start no process; every other tool does.
+        guard_hook = hooks['hooks']['preToolUse'][0]
+        for tool in ('bash', 'powershell', 'write_bash', 'write_powershell', 'create', 'edit', 'apply_patch',
+                     'str_replace_editor', 'mcp__desktop-commander__start_process', 'some_new_tool'):
+            self.assertTrue(re.fullmatch(guard_hook['matcher'], tool), tool)
+        for tool in ('view', 'grep', 'rg', 'glob', 'web_fetch', 'web_search', 'ask_user', 'update_todo', 'task'):
+            self.assertFalse(re.fullmatch(guard_hook['matcher'], tool), tool)
+        self.assertEqual(guard_hook['timeoutSec'], 30)  # a Copilot hook that times out lets the call through
         self.assertIn('no changes', harness('install', '--home', str(self.home)))
 
     def test_nothing_for_copilot_when_it_is_not_installed(self):
