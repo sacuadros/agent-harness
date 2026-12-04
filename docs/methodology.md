@@ -349,6 +349,8 @@ For Codex it reads the rollouts under `~/.codex/sessions`:
 
 A turn whose prompt opens with `probe:<name>` is also listed in a `Probes` section, one line per run, with its agent, model, seconds, tool calls, denials, Stop blocks, and skills. [`probes.md`](probes.md) has four fixed prompts to paste by hand, so the same task can be compared before and after a change to the harness, or between agents and models.
 
+In all three agents, `commit <model> turns` counts the turns whose prompt only asks to commit or push: a prompt of 80 characters or less that opens with the request, in Spanish or English. `commit <model> reran a check` counts how many of them ran a test, a build, or a linter again without editing a code file first. The harness asks for zero: checks run before the commit is proposed. On the Mac where this was written, 17 of 104 such Claude Code turns reran a check between September and December 2026, 14 of them while the instructions still said to revalidate before a commit.
+
 `stats` says how long a Copilot hook type took, not where the time went. `bin/harness doctor --hook-cost` answers that on the PC where it runs. It starts each link of one hook five times and prints the median:
 
 - the shell alone: `bash`, or on Windows PowerShell without and with the user's profile;
@@ -367,6 +369,7 @@ Rules are grouped by the label their reason text opens with: `CodeGraph primero`
 - The Copilot and Codex session formats are undocumented too. They were read as Copilot 1.0.x and the Codex rollouts of November 2026 write them, on a Mac. On Windows the Copilot folder is expected under `%USERPROFILE%\.copilot`; that has not been checked.
 - Codex does not record how long a hook took, and Claude Code's turn time is not reported outside probes.
 - `doctor --hook-cost` has only run on a Mac, where a hook costs about 40 ms. It does not read a repository's own hooks (`.github/hooks`, `.github/copilot/settings.json`, `.claude/settings.json`), and it does not know whether Copilot loads the PowerShell profile when it runs a hook, so it shows both timings.
+- The `commit` rows recognize a check by name (pytest, unittest, jest, vitest, `npm test`, `cargo test`, and the like). A project whose check has another name is not counted, and neither is a request to commit written in a longer sentence.
 - A probe is one run by hand. Models vary between runs, so one line is an anecdote; run a probe three times on each side when a difference matters.
 - A count says how often a rule fired, not whether it was right to fire.
 - A code turn without a `Risk:` line is not always a miss: the line closes a code change, and a change can span several turns. Edits made by subagents sit in their own transcripts and are not counted.

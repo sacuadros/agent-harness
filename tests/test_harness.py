@@ -160,11 +160,18 @@ class SliceFlowPacing(unittest.TestCase):
 
     def test_delivery_reuses_evidence_instead_of_verifying_again(self):
         for agent, text in renders():
-            self.assertIn('reuses the checks already run on that exact change', text, agent)
+            # Checks run before the commit is proposed; delivering is one `git status` and the commit or push.
+            self.assertIn('runs no test, build, or diff review: `git status`, then deliver', text, agent)
+            self.assertIn('Rerun only what a later edit, merge, or rebase invalidated', text, agent)
+            self.assertIn('Do not save again at commit or push', text, agent)
             self.assertNotIn('candidate', text, agent)  # agents echoed it to users as "el candidato"
             self.assertIn('watch CI only when asked', text, agent)
         pair = (REPO / 'core' / 'skills' / 'pair' / 'SKILL.md').read_text(encoding='utf-8')
         self.assertNotIn('then the suite once', pair)  # the suite runs per slice, not per test
+        commits = (REPO / 'core' / 'skills' / 'work-unit-commits' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('runs no test, build, or diff review', commits)
+        for left in ('Checklist', '- [ ]', '## Commands', 'git diff'):  # each one sent the agent back to check at commit time
+            self.assertNotIn(left, commits)
 
     def test_class_is_said_in_a_plain_sentence(self):
         for agent, text in renders():
@@ -1655,6 +1662,52 @@ class Stats(unittest.TestCase):
                     rf'direct\s+{day}\s+Codex\s+gpt-x\s+30\s+1\s+0\s+0\s+-'):
             self.assertRegex(probes, rf'(?m)^{row}$')
         self.assertEqual(len(re.findall(rf'(?m)^\S+\s+{day} ', probes)), 3, probes)
+
+    def test_commit_turns_that_rerun_a_check_per_agent_and_model(self):
+        def claude(prompt, *tools):
+            return [self.entry(prompt), {'type': 'assistant', 'message': {'model': 'claude-x', 'content': [
+                {'type': 'tool_use', 'name': name, 'input': given} for name, given in tools]}}]
+
+        def copilot(at_ms, prompt, *commands):
+            return [self.event('user.message', at_ms, content=prompt), self.event('assistant.message', at_ms + 1, model='gpt-a'),
+                    *(self.event('tool.execution_start', at_ms + 2, toolName='powershell', arguments={'command': c}) for c in commands),
+                    self.event('assistant.turn_end', at_ms + 900)]
+
+        def codex(prompt, *items):
+            return [self.rollout('event_msg', type='task_started'),
+                    self.rollout('event_msg', type='item_completed', item={'type': 'UserMessage', 'content': [{'type': 'text', 'text': prompt}]}),
+                    *(self.rollout('event_msg', type='item_completed', item=item) for item in items),
+                    self.rollout('event_msg', type='task_complete', duration_ms=4000)]
+
+        def runs(command):
+            return {'type': 'CommandExecution', 'command': ['bash', '-lc', command]}
+
+        self.write(
+            *claude('Commit y push', ('Bash', {'command': 'python3 -m unittest discover -s tests'}),
+                    ('Bash', {'command': 'git commit -m "fix: x" && git push'})),
+            *claude('Sí, haz commit', ('Bash', {'command': 'git add tests/unittest_helpers.py && git commit -m "test: cover pytest reruns"'})),
+            *claude('commit', ('Edit', {'file_path': '/r/src/a.py'}), ('Bash', {'command': 'pytest'})),  # the edit invalidated the check
+            *claude('arregla el bug y luego haz commit', ('Bash', {'command': 'pytest'})),  # work, not only a delivery
+            *claude('commit ' + 'y revisa también el módulo de pagos ' * 3, ('Bash', {'command': 'pytest'})))  # too long to be only that
+        self.write_copilot(*copilot(0, 'commit y push', 'npm test', 'git push'), *copilot(5000, 'Solo commit', 'git commit -m "fix: x"'),
+                           *copilot(9000, 'explica el módulo', 'npm test'))
+        self.write_codex(
+            self.rollout('session_meta', source='vscode'), self.rollout('turn_context', model='gpt-x'),
+            *codex('push', runs('cargo test'), runs('git push')),
+            *codex('sube los cambios', {'type': 'FileChange', 'changes': {'src/a.rs': {}}}, runs('cargo test')),
+            *codex('súbelo', runs('git status'), runs('git push')))
+        out = self.stats()
+        sections = [out[out.index(title):] for title in ('Claude Code, last', 'Copilot, last', 'Codex, last')]
+        for section, model, turns, reran in zip(sections, ('claude-x', 'gpt-a', 'gpt-x'), (3, 2, 3), (1, 1, 1)):
+            head = section.split('\n\n')[0]
+            self.assertRegex(head, rf'(?m)^commit  {model} turns\s+{turns}$')
+            self.assertRegex(head, rf'(?m)^commit  {model} reran a check\s+{reran}$')
+        self.assertNotIn('pagos', out)  # counts only, never the prompt
+
+    def test_a_commit_turn_that_reruns_nothing_shows_a_zero(self):
+        self.write(self.entry('commit'), {'type': 'assistant', 'message': {'model': 'claude-x', 'content': [
+            {'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'git commit -m "fix: x"'}}]}})
+        self.assertRegex(self.stats(), r'(?m)^commit  claude-x reran a check\s+0$')
 
     def test_codex_without_sessions_says_so(self):
         self.assertIn('no Codex sessions in the last 14 days', self.stats('--days', '14'))

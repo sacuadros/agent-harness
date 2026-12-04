@@ -32,20 +32,9 @@ Use it for:
 | Size guard | If the planned change will exceed ~400 authored changed lines, plan commits as stacked PR slices before implementation. |
 | Budget is not code-golf | Never shrink a diff by deleting comments, blank lines, docs, or tests, or by compressing code, to fit the ~400-line review budget. Slice by work unit or report the overage. |
 
-## Work Unit Checklist
-
-Before committing, confirm from evidence already gathered for this change; rerun nothing it already covers:
-
-- [ ] The commit has one clear purpose.
-- [ ] The repo still makes sense after applying only this commit.
-- [ ] Tests or docs for this unit are included when relevant.
-- [ ] Rollback is reasonable without reverting unrelated work.
-- [ ] Focused test command and exact result are recorded.
-- [ ] Runtime harness command/scenario and exact result are recorded, or explicit `N/A` explains why no runtime boundary exists.
-- [ ] Rollback boundary names the exact files/behavior removable without unrelated work.
-- [ ] The commit message explains the outcome, not the file list.
-
 ## Commit message
+
+Committing runs no test, build, or diff review: the change was verified before the commit was proposed. Run `git status` once to pick the files, then commit. Rerun a check only when an edit, merge, or rebase came after it.
 
 Write for a teammate who has not seen this session and reads the commit months later in `git log`.
 
@@ -87,14 +76,3 @@ When the user asks for the PR itself, load the `pr-description` skill to write i
 ## Slice Relationship
 
 Each backlog slice should map cleanly to one or more work-unit commits (normally one per accepted test and its code) with a clear start state, a clear finished state, verification in the same unit, and a rollback that does not remove unrelated work. Count authored additions plus deletions (excluding generated files) for the ~400-line budget. After one honest slicing pass, if no cohesive split fits, report the overage instead of shrinking the code.
-
-## Commands
-
-```bash
-# Review the story before committing
-git diff --stat
-git diff --cached --stat
-
-# Check recent commit style
-git log --oneline -5
-```
