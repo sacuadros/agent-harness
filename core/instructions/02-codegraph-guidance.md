@@ -4,4 +4,3 @@ In a repository with a `.codegraph/` index, CodeGraph usually answers a structur
 
 - Use the `codegraph_explore` tool when it is available; otherwise the read-only commands of the `codegraph` CLI (`explore`, `query`, `callers`, `callees`, `impact`).
 - When a real project has no index and CodeGraph is installed, run `codegraph init` once from the project root. Each Git worktree needs its own index.
-- Leave `uninit`, `install`, `uninstall`, and `upgrade` to the user. Run `codegraph index` only to recover a corrupt index or after an upgrade that asks for it.

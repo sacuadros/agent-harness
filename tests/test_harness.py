@@ -178,8 +178,14 @@ class SliceFlowPacing(unittest.TestCase):
 
     def test_rendered_instructions_stay_under_the_size_budget(self):
         for agent, text in renders():
-            # About 20,300 before the speed review cut the protocol; the largest render is now about 12,100.
-            self.assertLessEqual(len(text), 12200, agent)
+            # About 20,300 before the speed review cut the protocol; the largest render is now about 11,800.
+            self.assertLessEqual(len(text), 11900, agent)
+
+    def test_codegraph_lifecycle_is_left_to_the_guard(self):
+        # The guard denies uninit/install/uninstall/upgrade and asks before `codegraph index`; its selftest covers both.
+        for agent, text in renders():
+            for word in ('uninstall', 'codegraph index'):
+                self.assertNotIn(word, text, agent)
 
     def test_commit_and_pr_text_is_written_for_a_reader_outside_the_session(self):
         skills = REPO / 'core' / 'skills'
