@@ -9,14 +9,12 @@ The harness runs inside the agent apps (the Claude app's Code tab, the Codex app
 ```mermaid
 flowchart TD
     R[Request] --> C{Classify before the first write}
-    C -- trivial --> I[Do it at once]
-    C -- medium --> M[Acceptance criteria and test list<br/>in the reply]
+    C -- direct --> I[Do it at once]
     C -- large --> B[Plan: slices backlog or OpenSpec proposal<br/>you approve once]
     B --> S[Next slice or task]
-    M --> P
-    S --> P[pair: one failing test, minimal code, repeat]
+    S --> P[pair: the slice's tests, see them fail, then the code]
     I --> V
-    P --> V[Verification for the assurance level<br/>Critical: verification-ladders]
+    P --> V[Focused check; Critical: verification-ladders<br/>and one review, once, at the end]
     V --> G{Evidence gate at Stop:<br/>did a command that can fail run after the last code edit?}
     G -- no --> V
     G -- yes --> X[Report with a Risk line<br/>commits and pushes wait for you]
@@ -28,7 +26,7 @@ Each section below covers one of these pieces.
 
 ### Why
 
-The agent used to decide the process in two places. Slice Flow sized the work (small or large), a separate rule picked the assurance level (Basic, Standard, Critical), and the list of risk items only appeared in the closing Risk line, after the work was done. A risk found at the end raised assurance too late to change how the work was built.
+The agent used to decide the process in two places. Slice Flow sized the work (small or large), a separate rule picked the assurance level (Basic, Standard, Critical), and the list of risk items only appeared in the closing Risk line, after the work was done. A risk found at the end raised assurance too late to change how the work was built. A later pass cut the process down again, see [Speed review](#speed-review).
 
 Process should scale with risk: a label change must not pay for the ceremony of a migration, and a migration must not get the checks of a label change. There is no solid evidence that more process always gives better results. The one study that measures process discipline directly, RigorBench ([arXiv 2606.22678](https://arxiv.org/abs/2606.22678)), was written by the authors of the framework it favors, uses one model and an LLM judge, and reports different figures between versions. So the harness adds process only where the risk calls for it.
 
@@ -38,22 +36,20 @@ Step 2 of Slice Flow (`core/instructions/09-slice-flow.md`) is now "Classify bef
 
 | Question | Answer | Effect |
 |---|---|---|
-| Does one bounded look explain an obvious, reversible change with no risk item? | trivial | done at once: no plan, one focused check |
-| Otherwise, could someone finish it from the request plus `git diff` alone? | medium | acceptance criteria and test list in the reply, then `pair`; no plan file, no approval |
-| Otherwise (several sessions, separate deliverables, external waits, long requirements) | large | a plan the user approves once, in the flow the PC chose (see [Planning flow](#planning-flow)) |
-| Does it touch a risk item? (irreversible data or migrations, security, contracts others consume, concurrency, deploy or environment config, no test that would catch a regression) | Critical | Critical rungs of `verification-ladders`, one independent review |
-| Non-trivial behavior or integration, no risk item | Standard | the smallest useful regression check |
-| Bounded and reversible | Basic | one focused check and a diff readback |
+| Do the request and the code tell you what done means, and is it one session of work? | direct | done at once with the focused check; a few lines on what done means first when that is not obvious |
+| Otherwise (several sessions, separate deliverables, long requirements) | large | a plan the user approves once, in the flow the PC chose (see [Planning flow](#planning-flow)) |
+| Does it touch a risk item? (irreversible data or migrations, security, deploy or environment config) | Critical | Critical rungs of `verification-ladders` and one independent review, once, when the work is complete and before the commit is proposed |
+| Anything else | Standard | the focused check that would fail if the change were wrong |
 
-Size used to have two values, small and large. Small covered both a typo and a feature that takes one session, so the feature got no stated criteria and the typo could get a class line it did not need. Trivial work now skips the class line, and medium work states what done means before it is built, without the plan file and the approval that large work pays for.
+Contracts others consume, concurrency, and a missing regression test used to be risk items. They are ordinary work now: they are common, so listing them made most work Critical, and the checks for them still run as part of the Standard check. Basic is gone for the same reason: it differed from Standard by one diff readback. Trivial and medium collapsed into direct, because the line between them cost a decision on every request and the medium ceremony (criteria and test list stated in the reply) is now the single sentence on what done means.
 
-The agent states the class in a plain sentence in the user's language ("large and Critical: migrates data") unless the work is trivial. The closing Risk line names the same item; an item found along the way raises assurance to Critical before closing. `core/instructions/05-change-safety-delivery-evidence.md` only says what each level requires.
+The agent states the class in a plain sentence in the user's language ("large and Critical: migrates data") when the work is large or Critical. The closing Risk line is added only when the change touches a risk item, and names it; an item found along the way raises assurance to Critical before closing. `core/instructions/05-change-safety-delivery-evidence.md` only says what each level requires.
 
 ## Planning flow
 
 ### Why
 
-Slice Flow plans large work as a backlog that lives outside git and is deleted when the feature closes. Some repositories want the opposite: the plan and the specifications committed next to the code. OpenSpec does that, and it brings its own skills and CLI. Loading both flows in every session would spend instruction budget on a flow the PC does not use (see [Instruction size](#instruction-size)), so each PC picks one and its agents get only that one.
+Slice Flow plans large work as a backlog shown as a numbered list. A `.slices/<feature>.md` file exists only when the work will not finish in the session, it lives outside git, and it is deleted when the feature closes. There is no copy of it in Engram. Some repositories want the opposite: the plan and the specifications committed next to the code. OpenSpec does that, and it brings its own skills and CLI. Loading both flows in every session would spend instruction budget on a flow the PC does not use (see [Instruction size](#instruction-size)), so each PC picks one and its agents get only that one.
 
 ### How
 
@@ -62,7 +58,7 @@ Slice Flow plans large work as a backlog that lives outside git and is deleted w
 ```mermaid
 flowchart TD
     A[install] --> B{flow in config.toml}
-    B -- "slices (default)" --> S[Step 3 from core/flows/slices.md<br/>skills: backlog, story, pair]
+    B -- "slices (default)" --> S[Step 3 from core/flows/slices.md<br/>skills: backlog, pair]
     B -- openspec --> O[Step 3 from core/flows/openspec.md<br/>skills: pair]
     B -- anything else --> X[Stop: name the valid values]
     O --> D[doctor: is the openspec CLI on PATH?]
@@ -87,9 +83,9 @@ flowchart LR
 - The agent never runs `openspec init` or `openspec update`. Claude Code's sandbox denies writes to a repository's `.claude/skills`, and in a repository set up before OpenSpec 1.0, `init` without an interactive terminal removes its old marker blocks from `CLAUDE.md` and `AGENTS.md` without asking.
 - OpenSpec's skills ask questions at several points, and the archive skill hands the spec merge to a subagent. The flow says the harness wins on pace, questions, approvals, delegation, and commits.
 - Archiving happens in the same delivery, before the commit proposal. OpenSpec's documentation prefers archiving after the pull request merges, but the harness does not watch merges, and a change left active would have to be remembered in a later session.
-- Resuming needs no Engram mirror: `openspec list --json` shows the active changes and their task counts.
+- Resuming needs no Engram mirror, as in the slices flow: `openspec list --json` shows the active changes and their task counts.
 - A task group in `tasks.md` counts as a slice, so "con pausas" and the one-commit-per-slice rule keep their meaning.
-- With `openspec`, `install` stops installing `backlog` and `story` and moves the installed copies to the backup folder. `pair` stays, because medium work and each OpenSpec task are built with it.
+- With `openspec`, `install` stops installing `backlog` and moves the installed copy to the backup folder. `pair` stays, because each OpenSpec task is built with it. The `story` skill no longer exists; `install` sets aside an installed copy the same way, through the record of files that were installed and are not any more.
 
 ### Limits
 
@@ -120,8 +116,8 @@ flowchart LR
 
 - Each level includes the rungs below it. The skill's table lists the rungs per surface.
 - It uses the repository's own commands. A rung the repository has no tooling for is skipped and reported; the agent asks before adding a tool.
-- Any migration, and any infra change that reaches production, starts at Critical.
-- Mutation testing runs only for Critical changes, on the changed modules, when the repository already has the tool.
+- Any migration, and any infra change that reaches production, is Critical.
+- The Critical rungs run once, when the work is complete and before the commit is proposed, not after every slice. Following Fowler's distinction ([Harness engineering for coding agent users](https://martinfowler.com/articles/harness-engineering.html)), cheap checks run on every change and expensive ones run later. Mutation testing runs with those Critical rungs, on the changed modules only, when the repository already has the tool.
 - After the same failure twice, the agent stops repairing and looks for the root cause.
 
 ## Skills that left
@@ -146,7 +142,7 @@ The skill that is already loaded at the moment of need names the one that owns t
 flowchart LR
     P[pair: the same failure twice] --> D[systematic-debugging:<br/>find the root cause before a third attempt]
     V[verification-ladders: the risk item is security] --> S[secure-development:<br/>the controls to verify]
-    T[story: the slice changes a boundary,<br/>a contract or a data flow] --> A[software-architecture]
+    T[pair: the slice changes a boundary,<br/>a contract or a data flow] --> A[software-architecture]
     W[work-unit-commits: the user asks for the PR] --> R[pr-description:<br/>before/after evidence and the human-review line]
 ```
 
@@ -162,7 +158,7 @@ The gate asks for one thing: after the last code edit, run something that can fa
 
 ### How
 
-The Stop hook (`core/hooks/enforce_memory_graph.py evidence`) runs when the agent tries to end a turn in Claude Code, Codex or Copilot. It reads the transcript of the current turn and decides once.
+The Stop hook (`core/hooks/enforce_memory_graph.py evidence`, the only mode the file has now; any other mode is ignored so an older config that still calls one does nothing) runs when the agent tries to end a turn in Claude Code, Codex or Copilot. It reads the transcript of the current turn and decides once.
 
 ```mermaid
 flowchart TD
@@ -191,15 +187,15 @@ What counts as verification: a shell command (`Bash`, `PowerShell`, or `run_in_t
 
 ### Risk by path
 
-The closing `Risk:` line is the agent's own call, and the same hook checks it against one fact it can see: the paths the turn edited. The idea comes from [rsc-harness](https://github.com/ericrisco/rsc-harness), where the change sets the review tier and the author does not.
+The closing `Risk:` line is the agent's own call, and it is asked for only when the change touches a risk item (a closing `Risk: none` is no longer requested), and the same hook checks it against one fact it can see: the paths the turn edited. The idea comes from [rsc-harness](https://github.com/ericrisco/rsc-harness), where the change sets the review tier and the author does not.
 
-`RISK_PATHS` in the hook maps path patterns to five of the risk items Slice Flow names: secrets (`.env`, `secrets/`, `*.pem`), authentication (`auth/`, `login.*`, `session_*`), payments (`billing/`, `payments/`, `stripe.*`), migrations (`migrations/`, `db/migrate/`, `alembic/versions/`), and deploy or environment config (`.github/workflows/`, `.circleci/`, `Dockerfile`, `*.tf`). When a turn edited a code file on one of them and the final message has no `Risk:` line or says `Risk: none`, the gate blocks once and names the classes it saw. Any other value passes. When the evidence check fails too, one block carries both reasons.
+`RISK_PATHS` in the hook maps path patterns to classes within the three risk items Slice Flow names (irreversible data or migrations, security, deploy or environment config): secrets (`.env`, `secrets/`, `*.pem`), authentication (`auth/`, `login.*`, `session_*`), payments (`billing/`, `payments/`, `stripe.*`), migrations (`migrations/`, `db/migrate/`, `alembic/versions/`), and deploy or environment config (`.github/workflows/`, `.circleci/`, `Dockerfile`, `*.tf`). When a turn edited a code file on one of them and the final message has no `Risk:` line or says `Risk: none`, the gate blocks once and names the classes it saw. Any other value passes. When the evidence check fails too, one block carries both reasons.
 
-Paths are matched below the repository root of each edited file, so a checkout named `payments-api` does not flag every file in it. An empty `Risk:` line counts as `none`. A test checks that each class in the table appears in the Slice Flow risk sentence, so the table stays a subset of that list and never becomes a second one.
+Paths are matched below the repository root of each edited file, so a checkout named `payments-api` does not flag every file in it. An empty `Risk:` line counts as `none`. A test checks that each class in the table appears in the Slice Flow risk sentence, so the table stays a subset of that list and never becomes a second one. The hook's own behavior is unchanged by the speed review.
 
 Limits:
 
-- It reads names, not content: password hashing in `src/app.py` goes unseen. Contracts, concurrency, and missing tests cannot be seen from a path at all.
+- It reads names, not content: password hashing in `src/app.py` goes unseen. Anything that is not a path, such as a destructive change in an ordinary file, cannot be seen at all.
 - It cannot tell whether the named item is the right one, only that the line is not `none`.
 - It needs the final message. Claude Code and Codex send `last_assistant_message` in the Stop payload. VS Code's Copilot does not, so there the hook reads the last `assistant.message` of the turn from the transcript, and only when it has text and requests no tools; in the Copilot transcripts on one Mac that is how a finished turn ends. Whether that message is already written when the hook fires has not been seen in a live chat. When it is missing the check is skipped.
 
@@ -207,33 +203,15 @@ Limits:
 
 The scope check blocked turns that edited 5 files or 150 lines, sized from Edit and Write input it could only partly see. The evidence gate asks for what the rule above requires. Keeping both would stack two Stop prompts on the same turn, so the scope check was removed.
 
-## CodeGraph in Copilot
+## CodeGraph is a recommendation
 
 ### Why
 
-Claude Code and Codex already had a hook rule: query CodeGraph before broad searches in an indexed repo. Copilot had it only as an instruction in prose. The same hook now serves all three agents, so the rule means the same thing everywhere.
+The harness used to deny Grep, Glob and search commands until CodeGraph had been queried in an indexed repository, in all three agents. In Copilot this needed three hooks per tool call (PreToolUse, PostToolUse and SessionEnd) to track whether CodeGraph had run, because Copilot's PreToolUse payload has no transcript path. Each denied search costs a retry, and the order is something a model can follow from one sentence. The OpenAI GPT-5 guide reports the same failure from the other side: a prompt that said to be thorough when gathering information made the model overuse search tools. A hard order about a tool is the kind of rule that over-triggers.
 
 ### How
 
-Copilot's `PreToolUse` payload does not include a transcript path. The hook therefore uses the documented `PostToolUse` and `SessionEnd` events to track whether CodeGraph ran in the current session. Claude Code and Codex keep their existing transcript-based check.
-
-```mermaid
-flowchart TD
-    subgraph pre [PreToolUse: pretool --copilot]
-        P1[Search tool call] --> P2{Repo root has .codegraph?}
-        P2 -- no --> PZ[Allow]
-        P2 -- yes --> P3{CodeGraph used in this session?}
-        P3 -- yes --> PZ
-        P3 -- no --> P4[Deny: query CodeGraph first]
-    end
-    subgraph state [Copilot session state]
-        T1[CodeGraph PostToolUse succeeds] --> T2[Write session marker]
-        T2 --> P3
-        E1[SessionEnd] --> E2[Remove session marker]
-    end
-```
-
-What counts as a search: `grep_search`, `file_search`, `semantic_search`, and `run_in_terminal` with `rg`, `grep`, `find` and similar commands. CodeGraph has no MCP server in Copilot, so using it means a terminal command that starts with `codegraph`.
+The instructions (`core/instructions/02-codegraph-guidance.md`) recommend CodeGraph for structural questions and say how to initialize it. No hook enforces it. The PreToolUse hook was removed for Claude Code, Codex and Copilot, together with Copilot's PostToolUse and SessionEnd hooks. What stays: the guard that refuses CodeGraph lifecycle commands (`uninit`, `install`, `uninstall`, `upgrade`) in `harness_guards.py`, and the evidence Stop hook.
 
 ### Why the memory stop hook was removed
 
@@ -241,22 +219,20 @@ A Stop hook used to block a turn that edited a file or made 8 or more tool calls
 
 ### Limits
 
-- VS Code only. The Copilot CLI sends its events in another shape; these hooks ignore them and allow everything.
+- Nothing checks that CodeGraph is used. Whether agents use it less now is not measured.
+- `bin/harness stats` rows named `denied CodeGraph primero` only appear in weeks before the removal.
 - `doctor` reports Copilot hook execution as unverified. Verify it by selecting Copilot in VS Code, running a disposable session that uses a harmless tool, and checking the [Agent Debug Logs](https://code.visualstudio.com/docs/agents/agent-troubleshooting/chat-debug-view#_logs-view). Hook configuration and synthetic payload tests do not prove live execution.
-- Copilot records CodeGraph use after a successful `PostToolUse` result. For shell tools, it also rejects the nonzero exit suffix observed in the current runtime. The public hook schema does not guarantee that suffix, so other provider output formats remain unverified.
-- Copilot may run hooks for parallel tool calls concurrently. A search issued in the same batch as a CodeGraph command can be denied before the command records its completion.
-- The repo root comes from the event's `cwd`, or the hook's working directory if the event has none. If VS Code starts hooks outside the workspace, the CodeGraph rule does not fire. In a workspace with several folders, another folder's index can deny a search once; one `codegraph` command in the terminal lifts it. The command has to start the terminal line (`codegraph explore ...`, not `npx codegraph ...`).
 - CodeGraph indexes recognized source extensions, not every file in the repo. It excludes the extensionless `bin/harness`; use a targeted `rg` search and `view` range for that executable instead of assuming it appears in the graph.
 
-## Context7 before library code
+## Context7 when unsure
 
 ### Why
 
-Agents write library and API calls from memory, and memory can be out of date. Context7 serves current documentation for a library, so the call matches the version in use. In the sessions measured on one Mac, the three agents already called Context7 without being told to (54 calls in Claude Code, 182 in Copilot, 380 in Codex); the rule makes that habit explicit.
+Agents write library and API calls from memory, and memory can be out of date. Context7 serves current documentation for a library, so the call matches the version in use. In the sessions measured on one Mac, the three agents already called Context7 without being told to (54 calls in Claude Code, 182 in Copilot, 380 in Codex); the rule keeps that habit.
 
 ### How
 
-One rule in Quality Guardrails, loaded in every session: before writing code against a library, framework, SDK, CLI, or cloud API, read its current documentation with Context7, and when Context7 is unavailable, use the official documentation and say so.
+One rule in Quality Guardrails, loaded in every session: when unsure that an API is current for the version in use, read its documentation with Context7, and when Context7 is unavailable, use the official documentation and say so. It used to say to read it before all library code, which sent the agent to Context7 for calls it already knew.
 
 Each agent gets the server from a different place:
 
@@ -289,11 +265,11 @@ flowchart TD
 
 ### Why
 
-Engram and CodeGraph are required by the rules: the memory rule and the code-graph check apply on every PC. The cloud sync is a different thing. It needs a server and a token, and only some PCs have them. The auto-enroll hook (`engram_auto_enroll.py`) does one job: it enrolls projects for that sync. On a PC with no server it runs on every Stop and SessionStart and does nothing useful, so it is not installed there.
+Engram is required by the rules, and CodeGraph is recommended: the memory rule applies on every PC. The cloud sync is a different thing. It needs a server and a token, and only some PCs have them. The auto-enroll hook (`engram_auto_enroll.py`) does one job: it enrolls projects for that sync. On a PC with no server it runs on every Stop and SessionStart and does nothing useful, so it is not installed there.
 
 ### How
 
-One switch, `engram_cloud_server` in `~/.agent-harness/config.toml`, controls all of the sync. With it set, `install` writes the `ENGRAM_CLOUD_SERVER` and `ENGRAM_CLOUD_AUTOSYNC` variables and installs the auto-enroll script and its hook entries for Claude Code and Codex. Without it, `install` writes none of those, and removes any that an earlier install left, the same way it clears any file the repo stopped shipping. The standalone `--agent codex` mode follows the same rule. The memory rules, the `stop` and `pretool` hooks, and the Engram MCP registration do not depend on the switch.
+One switch, `engram_cloud_server` in `~/.agent-harness/config.toml`, controls all of the sync. With it set, `install` writes the `ENGRAM_CLOUD_SERVER` and `ENGRAM_CLOUD_AUTOSYNC` variables and installs the auto-enroll script and its hook entries for Claude Code and Codex. Without it, `install` writes none of those, and removes any that an earlier install left, the same way it clears any file the repo stopped shipping. The standalone `--agent codex` mode follows the same rule. The memory rules, the evidence hook, and the Engram MCP registration do not depend on the switch.
 
 ```mermaid
 flowchart TD
@@ -331,16 +307,16 @@ The instructions state each obligation once, in the section where it belongs, an
 | Backlog file layout and the test-by-test mechanics inside Slice Flow | Left to the `backlog` and `pair` skills, which load when needed |
 | (nothing) | "No change is a valid outcome": when the code already does what was asked, say so and change nothing |
 
-Rendered size per agent went from about 22,800 characters (3,300 words, 199 lines) to about 19,900 (2,900 words, 167 lines). A later pass removed the worktree placement rule, which the guard enforces with a message that names the right folder, and brought the largest render to about 20,300. A test keeps each agent's instructions under 20,350 characters so they do not grow back unnoticed.
+Rendered size per agent went from about 22,800 characters (3,300 words, 199 lines) to about 19,900 (2,900 words, 167 lines). A later pass removed the worktree placement rule, which the guard enforces with a message that names the right folder, and brought the largest render to about 20,300. The speed review then rewrote the instructions in plain conditional language, and `python3 bin/harness render <agent> | wc -c` now prints 11,758 for Claude Code, 11,760 for Codex and 11,841 for Copilot in the slices flow, and up to 12,095 in the OpenSpec flow. A test keeps each agent's instructions under 12,200 characters so they do not grow back unnoticed.
 
-Rules a hook enforces on frequent actions keep their one clause: the commit format and the CodeGraph order. Without it the agent learns the rule from a denied call in every session, which costs more than the sentence.
+Rules a hook enforces on frequent actions keep their one clause: the commit format. Without it the agent learns the rule from a denied call in every session, which costs more than the sentence.
 
 Architecture, security, dependency, documentation and anti-slop guidance stay as skills that load on demand, which is what the vendors recommend for specialized guidance.
 
 ### Limits
 
-- The trim is 13%, not more: what remains are distinct rules, and going lower means dropping rules.
-- No test can show that the agent follows the shorter text better. The signal available without running agents headless is how often the hooks block or deny in real sessions, counted before and after; `bin/harness stats` counts it.
+- The first trim was 13%. The speed review cut about 43% more by dropping rules and the wording that stressed them, not only by rephrasing.
+- No test can show that the agent follows the shorter text better, and with several models in Copilot it is unverified for each one. The signal available without running agents headless is how often the hooks block or deny in real sessions, counted before and after; `bin/harness stats` counts it.
 
 ## Measuring the harness
 
@@ -357,7 +333,7 @@ A rule that never fires and a rule that fires on every turn both need a second l
 - `denied <rule>`: tool calls a PreToolUse hook denied.
 - `stopped <rule>`: turns a Stop hook blocked.
 
-Rules are grouped by the label their reason text opens with: `CodeGraph primero`, `Evidencia`, `Riesgo`, and `Regla global:` plus its first clause. No list of rules is hardcoded, so a hook removed in an earlier commit still shows in the weeks before its removal. On the Mac where this was written, the memory Stop hook blocked about ten turns a week until the commit that removed it.
+Rules are grouped by the label their reason text opens with: `CodeGraph primero`, `Evidencia`, `Riesgo`, and `Regla global:` plus its first clause. No list of rules is hardcoded, so a hook removed in an earlier commit still shows in the weeks before its removal. The `denied CodeGraph primero` rows only appear in weeks before that hook was removed. On the Mac where this was written, the memory Stop hook blocked about ten turns a week until the commit that removed it.
 
 ### Limits
 
@@ -366,6 +342,36 @@ Rules are grouped by the label their reason text opens with: `CodeGraph primero`
 - Codex and Copilot sessions are not read.
 - A count says how often a rule fired, not whether it was right to fire.
 - A code turn without a `Risk:` line is not always a miss: the line closes a code change, and a change can span several turns. Edits made by subagents sit in their own transcripts and are not counted.
+
+## Speed review
+
+### Why
+
+The harness made development slow, most of all on Windows with Copilot and several models, because it added protocol and checks the work did not need. The aim is that the agent multiplies the user's work while keeping good practice on the front and back end and not building what was not asked for. Four sources pointed the same way:
+
+- "Evaluating AGENTS.md" ([arXiv 2602.11988](https://arxiv.org/abs/2602.11988)) found that context files do not generally improve task success and raise inference cost by over 20% on average. The instructions are well followed, which leads to more exploration, testing and reasoning. The authors recommend that human-written files include only what the agent needs beyond the README.
+- Anthropic's [prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) say to replace emphatic wording such as "CRITICAL: You MUST use this tool when..." with normal wording such as "Use this tool when...", because newer models overtrigger on it.
+- OpenAI's [GPT-5 prompting guide](https://developers.openai.com/cookbook/examples/gpt-5/gpt-5_prompting_guide) says contradictory or vague instructions cost reasoning tokens spent reconciling them, and reports that Cursor found "Be THOROUGH when gathering information" made the model overuse search tools.
+- Martin Fowler's [Harness engineering for coding agent users](https://martinfowler.com/articles/harness-engineering.html) says computational sensors (tests, linters, type checks) are cheap enough to run on every change, and expensive ones such as mutation testing belong after integration in the pipeline.
+
+### How
+
+Eight cuts, each approved:
+
+1. Critical applies only to irreversible data or migrations, security, and deploy or environment config. There are two assurance levels, Standard and Critical. Critical checks and one independent review run once, when the work is complete.
+2. `pair` writes a slice's tests together, runs them once to see them fail, then writes the code. One test at a time remains for a reproducible bug or when the user says "pair". The `git add` staging step is gone.
+3. Two sizes, direct and large. The `story` skill was deleted, and each slice gets its details when `pair` builds it. The `.slices/` file exists only for work that will not finish in the session, with no Engram copy.
+4. CodeGraph is a recommendation and its search-denying hooks were removed. `enforce_memory_graph.py` has only the `evidence` mode. Context7 is read when the agent is unsure the API is current.
+5. The closing report is short: what changed, how it was checked, what was not checked or is pending, and whether it is local, committed or pushed. The `Risk:` line appears only when a risk item is touched.
+6. Quality Guardrails has six bullets, and orchestration has five per agent: inline by default, a subagent only when it clearly pays, with no numeric thresholds.
+7. Copilot runs one hook before each tool call and none after. `harness_guards.py bash --copilot` checks the command and also backs up an edited global config file. Copilot's hook format has no matcher for preToolUse, and on Windows each hook is a `powershell` string that starts `py -3`, so the old setup started four shells per tool call.
+8. The instructions were rewritten in plain conditional language for several models, down to about 11,800 characters per agent (see [Instruction size](#instruction-size)).
+
+### Limits
+
+- Nothing was measured on Windows. The Windows cost of the old Copilot hooks was inferred from the config, not timed.
+- Whether each model follows the shorter text better is unverified.
+- The sources are general studies and vendor guidance, not measurements of this harness.
 
 ## Considered and not done
 

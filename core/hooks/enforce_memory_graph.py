@@ -1,17 +1,11 @@
-"""Claude Code hooks that enforce the evidence gate and CodeGraph usage.
+"""Stop hook for Claude Code, Codex and Copilot: the evidence gate.
 
-  evidence Stop hook: blocks once when a turn edited code and ran no command that can fail, or subagent, afterwards,
+  evidence blocks once when a turn edited code and ran no command that can fail, or subagent, afterwards,
            or edited a risk path and closed without naming the risk.
-  pretool  PreToolUse hook (Grep|Glob|Bash): denies broad search in a CodeGraph-indexed
-           repo until the session has queried CodeGraph at least once.
-  posttool / sessionend: record and clear Copilot's per-session CodeGraph use.
 
-Reads Claude Code transcripts and Codex rollouts (.jsonl or .jsonl.zst), so
-~/.codex/hooks.json can call it too. Run with `selftest` to check the transcript logic.
-Copilot pretool errors deny the action; other agents keep the existing fail-open behavior."""
-import hashlib
+Reads Claude Code transcripts, Codex rollouts (.jsonl or .jsonl.zst) and Copilot events.
+Run with `selftest` to check the transcript logic. Fails open: an error lets the turn stop."""
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -19,14 +13,6 @@ from pathlib import Path
 EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit'}
 COPILOT_EDITS = {'apply_patch', 'create_file', 'replace_string_in_file', 'multi_replace_string_in_file',
                  'create', 'edit', 'str_replace_editor'}  # VS Code Local names, then the Copilot harness ones
-COPILOT_SEARCH = ('grep_search', 'file_search', 'semantic_search')
-SEARCH_CMD = re.compile(r'^\s*(?:rg|grep|egrep|ag|find|fd|git\s+grep)\b'  # PowerShell below
-                        # PowerShell takes any unambiguous parameter prefix; -Depth implies -Recurse.
-                        # ls/dir need -rec or longer: POSIX `ls -r` only reverses the sort.
-                        r'|^\s*(?i:select-string|findstr'
-                        # It also takes en and em dashes as the parameter prefix, and -s for -Recurse.
-                        r'|(?:get-childitem|gci)\b.*\s[-–—](?:r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?|de(?:p(?:th?)?)?|s)'
-                        r'|(?:ls|dir)\b.*\s[-–—](?:rec(?:u(?:r(?:se?)?)?)?|depth))\b')
 
 
 def entries(path):
@@ -139,61 +125,6 @@ def last_turn_tools(path):
 SHELLS = ('Bash', 'PowerShell')  # Claude Code on Windows has a separate PowerShell tool
 
 
-def codegraph_used(path):
-    for e in entries(path):
-        for t in tool_uses(e):
-            name = t.get('name', '')
-            if codegraph_call(name, t.get('input', {})):
-                return True
-    return False
-
-
-def codegraph_call(name, tool_input):
-    cmd = tool_input.get('command', '') if name in (*SHELLS, 'run_in_terminal') else ''
-    return 'codegraph' in name or bool(re.search(r'(?:^|[;&|\n]\s*)codegraph\s', cmd))
-
-
-def codegraph_marker(data):
-    session = data.get('session_id')
-    if not isinstance(session, str) or not session:
-        raise ValueError('missing session_id')
-    name = hashlib.sha256(session.encode('utf-8')).hexdigest()
-    return Path.home() / '.agent-harness' / 'state' / 'codegraph' / name
-
-
-def posttool_decision(data):
-    result = data.get('tool_result')
-    name = data.get('tool_name', '')
-    if not (isinstance(result, dict) and result.get('result_type') == 'success'
-            and codegraph_call(name, data.get('tool_input', {}))):
-        return
-    if name in (*SHELLS, 'run_in_terminal'):
-        text = result.get('text_result_for_llm')
-        if not isinstance(text, str):
-            raise ValueError('missing tool result')
-        # The SDK shell can report tool success when its command exited nonzero.
-        exit_code = re.search(r'<shellId: [^>\r\n]+ completed with exit code (-?\d+)>\s*$', text)
-        if exit_code and int(exit_code[1]) != 0:
-            return
-    marker = codegraph_marker(data)
-    marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    marker.touch(mode=0o600)
-
-
-def sessionend(data):
-    codegraph_marker(data).unlink(missing_ok=True)
-
-
-def indexed_root(cwd):
-    home = Path.home()  # ~/.codegraph holds the CLI's global state, not an index
-    for d in [Path(cwd), *Path(cwd).parents]:
-        if d != home and (d / '.codegraph').is_dir():
-            return d
-        if (d / '.git').exists():
-            return None
-    return None
-
-
 DOC_SUFFIXES = ('.md', '.mdx', '.txt', '.rst')
 
 
@@ -294,65 +225,9 @@ def risk_reason(files, data):
               'o di en una línea por qué la ruta no es de riesgo.')
 
 
-# Copilot runtime tool -> Claude tool name, as GitHub's hooks reference maps them for PascalCase events,
-# plus the tools that type into an open shell, whose `input` is the command.
-RUNTIME_NAMES = {'bash': 'Bash', 'powershell': 'Bash', 'write_bash': 'Bash', 'write_powershell': 'Bash', 'grep': 'Grep', 'rg': 'Grep', 'glob': 'Glob', 'view': 'Read',
-                 'create': 'Write', 'edit': 'Edit', 'str_replace_editor': 'Edit', 'apply_patch': 'Edit',
-                 'task': 'Agent'}
-
-
 def copilot_payload(data):
-    """A camelCase Copilot event in the snake_case shape, with Claude tool names, that the modes read.
-
-    Each field is filled only from its camelCase source, so a payload that already mixes in snake_case keeps them."""
-    out = dict(data)
-    if 'toolName' in data:
-        out['tool_name'] = RUNTIME_NAMES.get(data['toolName'], data['toolName'])
-    if 'toolArgs' in data:
-        args = data['toolArgs']
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except ValueError:
-                args = {}
-        out['tool_input'] = args if isinstance(args, dict) else {}
-        if data.get('toolName') in ('write_bash', 'write_powershell') and isinstance(args, dict) \
-                and isinstance(args.get('input'), str):
-            out['tool_input'] = {**args, 'command': typed_command(args['input'])}
-    if 'sessionId' in data and not data.get('session_id'):
-        out['session_id'] = data['sessionId']
-    if 'transcriptPath' in data:
-        out['transcript_path'] = data['transcriptPath']
-    if isinstance(data.get('toolResult'), dict):
-        result = data['toolResult']
-        out['tool_result'] = {'result_type': result.get('resultType'), 'text_result_for_llm': result.get('textResultForLlm')}
-    return out
-
-
-def pretool_decision(data, copilot=False):
-    tool = data.get('tool_name')
-    # VS Code Copilot: its terminal is a shell, and its three search tools are Grep/Glob.
-    copilot_tool = tool == 'run_in_terminal' or tool in COPILOT_SEARCH
-    tool = 'Bash' if tool == 'run_in_terminal' else 'Grep' if copilot_tool else tool
-    if tool in SHELLS and not SEARCH_CMD.match(data.get('tool_input', {}).get('command', '')):
-        return None
-    if tool not in ('Grep', 'Glob', *SHELLS) or not indexed_root(data.get('cwd') or '.'):
-        return None
-    if copilot:
-        if codegraph_marker(data).is_file():
-            return None
-    else:
-        transcript = data.get('transcript_path') or ''
-        if not Path(transcript).is_file() or codegraph_used(transcript):
-            return None  # fail open when a Claude/Codex transcript cannot be read
-    return {'hookSpecificOutput': {
-        'hookEventName': 'PreToolUse',
-        'permissionDecision': 'deny',
-        'permissionDecisionReason': (
-            'CodeGraph primero: este repo tiene índice .codegraph. '
-            + ('Corre `codegraph explore "<pregunta>"` en la terminal antes de buscar. ' if copilot_tool else
-               'Usa codegraph_explore (o el CLI `codegraph explore/query`) antes de buscar con Grep/Glob/grep/find. ')
-            + 'Después de una consulta a CodeGraph la búsqueda queda permitida.')}}
+    """A camelCase Copilot event with the snake_case transcript path the gate reads."""
+    return {**data, 'transcript_path': data['transcriptPath']} if 'transcriptPath' in data else data
 
 
 def selftest():
@@ -372,36 +247,6 @@ def selftest():
         return f.name
 
 
-    repo = tempfile.mkdtemp()
-    (Path(repo) / '.git').mkdir()
-    (Path(repo) / '.codegraph').mkdir()
-    fresh = transcript(('prompt', 'x'))
-    deny = pretool_decision({'tool_name': 'Grep', 'cwd': repo, 'transcript_path': fresh})
-    assert deny['hookSpecificOutput']['permissionDecision'] == 'deny'
-    assert pretool_decision({'tool_name': 'Bash', 'cwd': repo, 'transcript_path': fresh,
-                             'tool_input': {'command': 'grep -rn foo .'}})
-    assert pretool_decision({'tool_name': 'Bash', 'cwd': repo, 'transcript_path': fresh,
-                             'tool_input': {'command': 'git status'}}) is None
-    # Claude Code on Windows runs commands through a separate PowerShell tool.
-    assert pretool_decision({'tool_name': 'PowerShell', 'cwd': repo, 'transcript_path': fresh,
-                             'tool_input': {'command': 'grep -rn foo .'}})
-    for search in ('Select-String -Path *.py -Pattern foo', 'findstr /s foo *',
-                   'Get-ChildItem -Recurse -Filter *.py', 'gci -r', 'ls -Recurse',
-                   # PowerShell accepts any unambiguous parameter prefix; -Depth implies -Recurse.
-                   'gci -rec', 'Get-ChildItem -Recu', 'gci -Depth 3', 'dir -rec *.py', 'ls -Depth 2',
-                   'gci -s *.py', 'Get-ChildItem –Recurse'):  # -s alias; en dash prefix
-        assert pretool_decision({'tool_name': 'PowerShell', 'cwd': repo, 'transcript_path': fresh,
-                                 'tool_input': {'command': search}}), search
-    # POSIX `ls -r` only reverses the sort; `sls` is also the Serverless Framework CLI.
-    for listing in ('Get-ChildItem', 'ls -r', 'sls deploy'):
-        assert pretool_decision({'tool_name': 'PowerShell', 'cwd': repo, 'transcript_path': fresh,
-                                 'tool_input': {'command': listing}}) is None, listing
-    ps_used = transcript(('prompt', 'x'), ('PowerShell', {'command': 'codegraph query x'}))
-    assert pretool_decision({'tool_name': 'Grep', 'cwd': repo, 'transcript_path': ps_used}) is None
-    for used in (('mcp__codegraph__codegraph_explore', {}), ('Bash', {'command': 'codegraph query x'}),
-                 ('Bash', {'command': 'cd repo && codegraph query x'})):
-        path = transcript(('prompt', 'x'), used)
-        assert pretool_decision({'tool_name': 'Grep', 'cwd': repo, 'transcript_path': path}) is None
     # Codex rollouts: event_msg/item_completed items, optionally zstd-compressed (Python 3.14+).
     try:
         from compression import zstd as _zstd  # noqa: F401
@@ -424,14 +269,6 @@ def selftest():
         return f.name
 
     prompt = {'type': 'UserMessage'}
-    cx_fresh = codex_transcript(prompt)
-    assert pretool_decision({'tool_name': 'Bash', 'cwd': repo, 'transcript_path': cx_fresh,
-                             'tool_input': {'command': 'rg foo'}})
-    for used in ({'type': 'McpToolCall', 'server': 'codegraph', 'tool': 'codegraph_explore'},
-                 {'type': 'CommandExecution', 'command': ['/bin/zsh', '-lc', 'codegraph query x']}):
-        path = codex_transcript(prompt, used, zst=True)
-        assert pretool_decision({'tool_name': 'Bash', 'cwd': repo, 'transcript_path': path,
-                                 'tool_input': {'command': 'rg foo'}}) is None
     src = ('Edit', {'file_path': 'src/a.py'})
     no_check = evidence_decision({'transcript_path': transcript(('prompt', 'x'), src)})
     assert no_check['decision'] == 'block' and 'editó 1 archivo' in no_check['reason']
@@ -558,40 +395,6 @@ def selftest():
         assert cp_decision(cp_src, (delegate, {'description': 'run the tests'})) is None, delegate
     old_turn = copilot_transcript(('prompt', {}), cp_src, ('prompt', {}), ('read_file', {'filePath': 'a.py'}))
     assert evidence_decision({'transcript_path': old_turn}) is None
-    plain = tempfile.mkdtemp()
-    (Path(plain) / '.git').mkdir()
-    # Copilot CodeGraph rule: VS Code names tools in tool_name/tool_input; CodeGraph runs in the terminal.
-    def cp_pre(tool, tool_input, *before, cwd=repo, transcript_path=None):
-        return pretool_decision({'tool_name': tool, 'tool_input': tool_input, 'cwd': cwd,
-                                 'transcript_path': transcript_path or copilot_transcript(('prompt', {}), *before)})
-
-    for searcher in ('grep_search', 'file_search', 'semantic_search'):
-        assert cp_pre(searcher, {'query': 'foo'})['hookSpecificOutput']['permissionDecision'] == 'deny', searcher
-    assert cp_pre('run_in_terminal', {'command': 'rg foo'})
-    # Copilot has no CodeGraph MCP tool: its deny must point at the terminal, not at codegraph_explore.
-    for told in (cp_pre('grep_search', {'query': 'foo'}), cp_pre('run_in_terminal', {'command': 'rg foo'})):
-        reason = told['hookSpecificOutput']['permissionDecisionReason']
-        assert 'terminal' in reason and 'codegraph_explore' not in reason, reason
-    assert cp_pre('run_in_terminal', {'command': 'npm test'}) is None
-    assert cp_pre('read_file', {'filePath': 'a.py'}) is None
-    cp_graph = ('run_in_terminal', {'command': 'codegraph explore x'})
-    assert cp_pre('grep_search', {'query': 'foo'}, cp_graph) is None
-    assert cp_pre('run_in_terminal', {'command': 'rg foo'}, cp_graph) is None
-    assert cp_pre('grep_search', {'query': 'foo'}, cwd=plain) is None  # no index
-    assert cp_pre('grep_search', {'query': 'foo'}, transcript_path='/nonexistent') is None
-    assert pretool_decision({'toolName': 'grep_search', 'toolArgs': '{}', 'cwd': repo,
-                             'transcript_path': copilot_transcript(('prompt', {}))}) is None  # Copilot CLI shape
-    # An unreadable transcript fails open instead of blocking every search.
-    assert pretool_decision({'tool_name': 'Grep', 'cwd': repo, 'transcript_path': '/nonexistent'}) is None
-    assert pretool_decision({'tool_name': 'Grep', 'cwd': plain, 'transcript_path': fresh}) is None
-    # ~/.codegraph is the CLI's global state dir, not a project index.
-    home = Path(tempfile.mkdtemp())
-    (home / '.codegraph').mkdir()
-    (home / 'scratch').mkdir()
-    (home / '.git').mkdir()  # Windows: %TEMP% sits inside the real profile, whose ~/.codegraph must not count
-    os.environ['HOME'] = os.environ['USERPROFILE'] = str(home)  # Path.home() reads USERPROFILE on Windows
-    assert pretool_decision({'tool_name': 'Grep', 'cwd': str(home / 'scratch'),
-                             'transcript_path': fresh}) is None
     print('enforce_memory_graph selftest: ok' + ('' if has_zstd else ' (skipped zstd cases: needs Python 3.14+)'))
 
 
@@ -599,36 +402,16 @@ def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
     if mode == 'selftest':
         return selftest()
+    raw = sys.stdin.buffer.read()  # bytes: UTF-8 whatever the locale
+    if mode != 'evidence':
+        return  # a mode an older install still calls: nothing to decide
     try:
-        data = json.loads(sys.stdin.buffer.read())  # bytes: UTF-8 whatever the locale
-        if '--copilot' in sys.argv:
-            data = copilot_payload(data)
-        if mode == 'pretool':
-            result = pretool_decision(data, copilot='--copilot' in sys.argv)
-        else:
-            result = {'evidence': evidence_decision, 'posttool': posttool_decision,
-                      'sessionend': sessionend}[mode](data)
-    except Exception as error:
-        if '--copilot' not in sys.argv:
-            return  # preserve Claude/Codex fail-open behavior
-        if mode == 'pretool':
-            result = {'hookSpecificOutput': {
-                'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
-                'permissionDecisionReason': f'No se pudo comprobar CodeGraph ({type(error).__name__}). '
-                                            'Revisa el hook del harness antes de continuar.'}}
-        elif mode == 'posttool':
-            result = {'additionalContext': f'No se pudo guardar el uso de CodeGraph ({type(error).__name__}). '
-                                           'Las búsquedas seguirán bloqueadas hasta resolver el hook.'}
-        elif mode == 'sessionend':
-            print(f'No se pudo limpiar el estado de CodeGraph ({type(error).__name__}).', file=sys.stderr)
-            return
-        else:
-            return
-    if result and '--copilot' in sys.argv and mode == 'pretool':
-        spec = result['hookSpecificOutput']
-        result = {**result, 'permissionDecision': spec['permissionDecision'],
-                  'permissionDecisionReason': spec['permissionDecisionReason']}
-    if result and '--copilot' in sys.argv and mode == 'evidence':
+        data = json.loads(raw)
+        copilot = '--copilot' in sys.argv
+        result = evidence_decision(copilot_payload(data) if copilot else data)
+    except Exception:
+        return
+    if result and copilot:
         # VS Code's Copilot reads a Stop decision only inside hookSpecificOutput; Copilot CLI documents the top level.
         result = {**result, 'hookSpecificOutput': {'hookEventName': 'Stop', **result}}
     if result:

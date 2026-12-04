@@ -8,6 +8,8 @@
 
 Codex (~/.codex/hooks.json): `bash --codex` drops "ask" results, which Codex rejects; the
 prompt cases live in ~/.codex/rules/default.rules. `backup` also reads apply_patch input.
+Copilot has no matcher and starts a shell per hook, so `bash --copilot` runs before every
+tool call and does both jobs in one process.
 
 Run with `selftest` to check the rules. Fails closed: any unexpected error denies the action.
 Limit: Bash commands that write global config (sed -i, redirects) are not backed up."""
@@ -827,9 +829,7 @@ def main():
     try:
         data = json.loads(sys.stdin.buffer.read())  # bytes: UTF-8 whatever the locale
         if mode == 'bash' and '--copilot' in sys.argv:
-            result = copilot_output(data)
-        elif mode == 'backup' and ('toolArgs' in data or 'toolName' in data):
-            result = backup(copilot_input(data))
+            result = copilot_output(data) or backup(copilot_input(data))
         elif mode in ('bash', 'mcp'):  # mcp: its own mode, so the installer keeps both hook entries
             result = bash_decision(data, codex='--codex' in sys.argv)
         elif mode == 'backup':

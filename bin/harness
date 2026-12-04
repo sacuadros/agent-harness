@@ -45,7 +45,7 @@ INSTRUCTIONS = REPO / 'core' / 'instructions'
 # How large work is planned. Each PC picks one with `flow = "..."` in ~/.agent-harness/config.toml;
 # core/flows/<flow>.md fills {{planning}} and the name fills {{flow}}.
 FLOWS = {'slices': 'Slice Flow', 'openspec': 'OpenSpec Flow'}
-SLICES_SKILLS = {'backlog', 'story'}  # only the slices flow calls them
+SLICES_SKILLS = {'backlog'}  # only the slices flow calls it
 SKILLS = REPO / 'core' / 'skills'
 SUBAGENTS = REPO / 'core' / 'agents'
 HOOKS = REPO / 'core' / 'hooks'

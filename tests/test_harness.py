@@ -1,5 +1,4 @@
 import contextlib
-import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -21,7 +20,7 @@ REPO = Path(__file__).resolve().parent.parent
 HARNESS = REPO / 'bin' / 'harness'
 HOME = Path.home()
 MANAGED_SKILLS = {
-    'backlog', 'story', 'pair', 'dependency-safety',
+    'backlog', 'pair', 'dependency-safety',
     'promote-project-convention', 'secure-development',
     'software-architecture', 'unslop', 'work-unit-commits',
     'systematic-debugging', 'verification-ladders', 'pr-description',
@@ -83,18 +82,42 @@ class SliceFlowPacing(unittest.TestCase):
         for agent, text in renders():
             self.assertIn('Classify before the first write', text, agent)
             self.assertIn('`verification-ladders`', text, agent)
-            self.assertEqual(text.count('contracts others consume'), 1, agent)  # the risk items are listed once
-            self.assertNotIn('Select assurance independently', text, agent)
+            self.assertEqual(text.count('A risk item makes the work Critical'), 1, agent)  # the risk items are listed once
+            # Shared code and a missing test are ordinary work: the answer is a regression test, not a review.
+            for left in ('contracts others consume', 'no test that would catch a regression', 'concurrency', '**Basic**'):
+                self.assertNotIn(left, text, agent)
 
-    def test_every_agent_gets_three_sizes(self):
+    def test_every_agent_gets_two_sizes(self):
         for agent, text in renders():
-            for size in ('*Trivial*', '*Medium*', '*Large*'):
+            for size in ('*Direct*', '*Large*'):
                 self.assertEqual(text.count(size), 1, agent)
-            self.assertIn('unless the work is trivial', text, agent)
-            self.assertNotIn('Small work', text, agent)
+            for gone in ('*Trivial*', '*Medium*', 'Small work'):
+                self.assertNotIn(gone, text, agent)
+
+    def test_slow_checks_run_once_before_the_commit_proposal(self):
+        for agent, text in renders():
+            self.assertIn('when the work is complete and before proposing the commit', text, agent)
+            self.assertIn('one independent review', text, agent)
+
+    def test_the_report_is_short_and_names_a_risk_only_when_there_is_one(self):
+        for agent, text in renders():
+            self.assertIn('what changed, how it was checked, and what was not checked, failed, or is still pending', text, agent)
+            self.assertIn('`Risk: <item> (reason)`', text, agent)
+            self.assertNotIn('Risk: none', text, agent)
+
+    def test_rules_are_plain_and_conditional_for_any_model(self):
+        # Several models read this text. Emphasis and thresholds make the literal ones overdo the ritual.
+        for agent, text in renders():
+            for word in ('mandatory', 'MUST', 'CRITICAL', 'IMPORTANT', 'Required order', 'about 5 ', 'about 100 ', '150k'):
+                self.assertNotIn(word, text, agent)
+
+    def test_codegraph_is_recommended_not_ordered(self):
+        for agent, text in renders():
+            self.assertIn('try it before a broad search', text, agent)
+            self.assertIn('A plain search is fine', text, agent)
 
     def test_each_flow_renders_only_its_own_planning(self):
-        own = {'slices': ('## Slice Flow', 'backlog approval', '`.slices/<feature>.md`', '`story`'),
+        own = {'slices': ('## Slice Flow', 'backlog approval', '`.slices/<feature>.md`', '`backlog`'),
                'openspec': ('## OpenSpec Flow', 'proposal approval', '`openspec-propose`', '`openspec-apply-change`',
                             '`openspec-archive-change`', '`openspec validate <name> --strict`')}
         for agent, text in renders():
@@ -105,6 +128,7 @@ class SliceFlowPacing(unittest.TestCase):
                 for phrase in own[other]:
                     self.assertNotIn(phrase, text, agent)
             self.assertNotIn('{{', text, agent)
+            self.assertNotIn('`story`', text, agent)  # each slice gets its details when `pair` builds it
         self.assertNotIn('.slices', harness('render', 'codex', '--flow', 'openspec'))
         self.assertEqual(harness('render', 'claude'), harness('render', 'claude', '--flow', 'slices'))  # the default
 
@@ -113,15 +137,20 @@ class SliceFlowPacing(unittest.TestCase):
             self.assertNotIn('Before saying "done"', text, agent)
             self.assertIn('grouped by topic', text, agent)
 
+    def test_speed_does_not_switch_off_protections(self):
+        for agent, text in renders():
+            self.assertIn('Do not switch off or bypass a guard, hook, or quality check', text, agent)
+            self.assertIn('do not look for, inspect, or reuse SSH agents', text, agent)
+
     def test_no_change_is_a_valid_outcome(self):
         for agent, text in renders():
             self.assertIn('No change is a valid outcome', text, agent)
 
-    def test_context7_is_required_before_library_code(self):
-        rule = ('Before writing code against a library, framework, SDK, CLI, or cloud API, read its current '
-                'documentation with Context7. If Context7 is unavailable, use the official documentation and say so.')
+    def test_context7_is_read_when_the_api_is_in_doubt(self):
         for agent, text in renders():
-            self.assertEqual(text.count(rule), 1, agent)
+            self.assertEqual(text.count('Context7'), 2, agent)  # the rule and its fallback, in one bullet
+            self.assertIn('When you are unsure a library, framework, SDK, CLI, or cloud API', text, agent)
+            self.assertNotIn('Before writing code against a library', text, agent)
 
     def test_commit_rules_are_stated_once(self):
         for agent, text in renders():
@@ -149,8 +178,8 @@ class SliceFlowPacing(unittest.TestCase):
 
     def test_rendered_instructions_stay_under_the_size_budget(self):
         for agent, text in renders():
-            # About 22,800 before the trim. Deduplication alone reached about 20,000; going lower means dropping rules. Raised by 150 for the persona rule on harness jargon.
-            self.assertLessEqual(len(text), 20500, agent)
+            # About 20,300 before the speed review cut the protocol; the largest render is now about 12,100.
+            self.assertLessEqual(len(text), 12200, agent)
 
     def test_commit_and_pr_text_is_written_for_a_reader_outside_the_session(self):
         skills = REPO / 'core' / 'skills'
@@ -163,16 +192,28 @@ class SliceFlowPacing(unittest.TestCase):
     def test_skills_do_not_wait_or_commit_on_their_own(self):
         skills = REPO / 'core' / 'skills'
         self.assertIn('This is the only checkpoint before building', (skills / 'backlog' / 'SKILL.md').read_text(encoding='utf-8'))
-        self.assertIn('Do not wait for approval', (skills / 'story' / 'SKILL.md').read_text(encoding='utf-8'))
+        self.assertFalse((skills / 'story').exists())
         pair = (skills / 'pair' / 'SKILL.md').read_text(encoding='utf-8')
         self.assertIn('Do not commit', pair)
         self.assertIn('commit, commit and push, or not yet', pair)
+
+    def test_pair_writes_the_tests_of_a_slice_together(self):
+        pair = (REPO / 'core' / 'skills' / 'pair' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertIn("Write the slice's tests", pair)
+        self.assertIn('one test at a time', pair)  # still there for a reproducible bug and for "pair"
+        self.assertNotIn('git add', pair)
+
+    def test_backlog_keeps_a_file_only_for_work_that_spans_sessions(self):
+        backlog = (REPO / 'core' / 'skills' / 'backlog' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('will not finish in this session', backlog)
+        for gone in ('Engram', '`story`'):
+            self.assertNotIn(gone, backlog)
 
     def test_skills_hand_off_to_the_skill_that_owns_the_problem(self):
         # Nothing in the always-loaded instructions calls these skills, so the skill in use at that moment does.
         skills = REPO / 'core' / 'skills'
         for caller, owner in (('pair', 'systematic-debugging'), ('verification-ladders', 'secure-development'),
-                              ('story', 'software-architecture'), ('work-unit-commits', 'pr-description')):
+                              ('pair', 'software-architecture'), ('work-unit-commits', 'pr-description')):
             self.assertIn(f'`{owner}`', (skills / caller / 'SKILL.md').read_text(encoding='utf-8'), caller)
             self.assertTrue((skills / owner / 'SKILL.md').is_file(), owner)
 
@@ -474,7 +515,7 @@ class Flow(unittest.TestCase):
         for agent, path in (('claude', '.claude/CLAUDE.md'), ('codex', '.codex/AGENTS.md')):
             self.assertEqual((self.home / path).read_text(encoding='utf-8'), harness('render', agent, '--flow', 'openspec'))
         for folder in ('.claude', '.agents'):  # the slices skills go, `pair` builds in both flows
-            self.assertEqual(self.skills(folder), MANAGED_SKILLS - {'backlog', 'story'})
+            self.assertEqual(self.skills(folder), MANAGED_SKILLS - {'backlog'})
         self.assertEqual(run('check', '--home', str(self.home)).stdout.strip(), 'ok')
 
     def test_an_unknown_flow_stops_the_install(self):
@@ -841,7 +882,7 @@ class Hooks(unittest.TestCase):
                 if argv[-1] == 'bash':
                     self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'], 'deny')
                 ran += 1
-        self.assertEqual(ran, 7)  # with the MCP guard
+        self.assertEqual(ran, 6)  # with the MCP guard
 
     def test_claude_hooks_run_without_a_shell(self):
         # Exec form: Claude spawns the interpreter itself, so zsh, Git Bash and PowerShell behave alike.
@@ -870,8 +911,21 @@ class Hooks(unittest.TestCase):
         self.install()
         data = json.loads((self.home / '.claude' / 'settings.json').read_text(encoding='utf-8'))
         for entry in data['hooks']['PreToolUse']:
-            if self.commands([entry])[0].endswith(('harness_guards.py bash', 'enforce_memory_graph.py pretool')):
+            if self.commands([entry])[0].endswith('harness_guards.py bash'):
                 self.assertIn('PowerShell', entry['matcher'].split('|'), entry)
+
+    def test_install_drops_the_retired_codegraph_search_hook(self):
+        # CodeGraph is a recommendation now: no agent denies a search, and an upgrade removes the old entry.
+        for agent in ('claude', 'codex', 'copilot'):
+            self.assertNotIn('pretool', (REPO / 'core' / 'hooks' / f'{agent}.json').read_text(encoding='utf-8'), agent)
+        hooks = (self.home / '.claude' / 'hooks').as_posix()
+        old = {'matcher': 'Grep|Glob|Bash|PowerShell', 'hooks': [{
+            'type': 'command', 'command': 'python3', 'args': [f'{hooks}/enforce_memory_graph.py', 'pretool'], 'timeout': 5}]}
+        self.write_json('.claude/settings.json', {'hooks': {'PreToolUse': [old]}})
+        self.install()
+        commands = self.hook_commands('.claude/settings.json')
+        self.assertFalse([c for c in commands if 'pretool' in c], commands)
+        self.assertTrue([c for c in commands if c.endswith('enforce_memory_graph.py evidence')], commands)
 
     def test_settings_merge_keeps_foreign_parts(self):
         (self.home / '.agent-harness').mkdir(exist_ok=True)
@@ -937,7 +991,7 @@ class Hooks(unittest.TestCase):
         self.assertEqual(stop[1], foreign)
         self.assertTrue(self.commands([stop[0]])[0].endswith('/.codex/hooks/engram_auto_enroll.py'))
         self.assertTrue(self.commands([stop[2]])[0].endswith('/.claude/hooks/enforce_memory_graph.py evidence'))
-        self.assertEqual(len(hooks['PreToolUse']), 4)  # with the MCP guard
+        self.assertEqual(len(hooks['PreToolUse']), 3)  # with the MCP guard
 
     def test_rules_block_keeps_codex_added_rules(self):
         block = (REPO / 'core' / 'hooks' / 'codex.rules').read_text(encoding='utf-8')
@@ -983,7 +1037,7 @@ class Copilot(unittest.TestCase):
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
         command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
-                       if 'harness_guards.py backup' in h[shell_key])
+                       if 'harness_guards.py bash' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
         paths = ('.copilot/copilot-instructions.md', '.copilot/mcp-config.json',
@@ -1012,7 +1066,7 @@ class Copilot(unittest.TestCase):
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
         command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
-                       if 'harness_guards.py backup' in h[shell_key])
+                       if 'harness_guards.py bash' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
         configs = ('.claude/settings.json', '.codex/config.toml',
@@ -1051,7 +1105,7 @@ class Copilot(unittest.TestCase):
         hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
         shell_key = 'powershell' if os.name == 'nt' else 'bash'
         command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
-                       if 'harness_guards.py backup' in h[shell_key])
+                       if 'harness_guards.py bash' in h[shell_key])
         shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
         env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
         config = self.home / '.copilot/settings.json'
@@ -1064,173 +1118,6 @@ class Copilot(unittest.TestCase):
                                         encoding='utf-8', env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)['permissionDecision'], 'deny')
-
-    def test_codegraph_blocks_search_using_documented_copilot_event(self):
-        (self.home / '.copilot').mkdir()
-        harness('install', '--home', str(self.home), '--agents', 'copilot')
-        repo = self.home / 'indexed'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.codegraph').mkdir()
-        hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
-        shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
-                       if 'enforce_memory_graph.py pretool' in h[shell_key])
-        shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
-        env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
-        for tool, args in (('Grep', {'pattern': 'x'}), ('Glob', {'pattern': '*.py'}),
-                           ('Bash', {'command': 'rg x'})):
-            with self.subTest(tool=tool):
-                event = {'hook_event_name': 'PreToolUse', 'session_id': 'example',
-                         'cwd': str(repo), 'tool_name': tool, 'tool_input': args}
-                result = subprocess.run([*shell, command], input=json.dumps(event), capture_output=True,
-                                        encoding='utf-8', env=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                out = json.loads(result.stdout)
-                self.assertEqual(out['permissionDecision'], 'deny')
-                self.assertEqual(out['hookSpecificOutput']['permissionDecision'], 'deny')
-
-    def test_codegraph_use_is_confirmed_per_session_and_cleared_on_end(self):
-        (self.home / '.copilot').mkdir()
-        harness('install', '--home', str(self.home), '--agents', 'copilot')
-        repo = self.home / 'indexed'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.codegraph').mkdir()
-        hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
-        shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        events = hooks['hooks']
-        commands = {}
-        for event, mode in (('PreToolUse', 'pretool'), ('PostToolUse', 'posttool'),
-                            ('SessionEnd', 'sessionend')):
-            commands[event] = next((h[shell_key] for h in events.get(event[0].lower() + event[1:], [])
-                                    if f'enforce_memory_graph.py {mode}' in h[shell_key]), None)
-            self.assertIsNotNone(commands[event], event)
-        shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
-        env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
-
-        def invoke(event, payload):
-            result = subprocess.run([*shell, commands[event]], input=json.dumps(payload), capture_output=True,
-                                    encoding='utf-8', env=env)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return json.loads(result.stdout) if result.stdout else None
-
-        search = {'hook_event_name': 'PreToolUse', 'session_id': 'example', 'cwd': str(repo),
-                  'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}}
-        codegraph = {'hook_event_name': 'PostToolUse', 'session_id': 'example', 'cwd': str(repo),
-                     'tool_name': 'Bash', 'tool_input': {'command': 'codegraph explore x'},
-                     'tool_result': {'result_type': 'failure', 'text_result_for_llm': ''}}
-        invoke('PostToolUse', codegraph)
-        self.assertEqual(invoke('PreToolUse', search)['permissionDecision'], 'deny')
-        codegraph['tool_result']['result_type'] = 'success'
-        invoke('PostToolUse', codegraph)
-        self.assertIsNone(invoke('PreToolUse', search))
-        self.assertEqual(invoke('PreToolUse', {**search, 'session_id': 'other'})['permissionDecision'], 'deny')
-        invoke('SessionEnd', {'hook_event_name': 'SessionEnd', 'session_id': 'example', 'cwd': str(repo)})
-        self.assertEqual(invoke('PreToolUse', search)['permissionDecision'], 'deny')
-
-    def test_codegraph_errors_are_visible_and_other_agents_keep_transcript_behavior(self):
-        (self.home / '.copilot').mkdir()
-        harness('install', '--home', str(self.home), '--agents', 'copilot')
-        repo = self.home / 'indexed'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.codegraph').mkdir()
-        plain = self.home / 'plain'
-        (plain / '.git').mkdir(parents=True)
-        hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
-        shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
-        env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
-
-        def installed(event, mode, payload):
-            command = next(h[shell_key] for h in hooks['hooks'][event[0].lower() + event[1:]]
-                           if f'enforce_memory_graph.py {mode}' in h[shell_key])
-            result = subprocess.run([*shell, command], input=payload, capture_output=True,
-                                    encoding='utf-8', env=env)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return json.loads(result.stdout) if result.stdout else None
-
-        search = {'hook_event_name': 'PreToolUse', 'session_id': 'example', 'cwd': str(repo),
-                  'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}}
-        self.assertIsNone(installed('PreToolUse', 'pretool', json.dumps({**search, 'cwd': str(plain)})))
-        for payload in ('not json', json.dumps({**search, 'session_id': ''})):
-            with self.subTest(payload=payload):
-                result = installed('PreToolUse', 'pretool', payload)
-                self.assertEqual(result['permissionDecision'], 'deny')
-                self.assertTrue(result['permissionDecisionReason'])
-
-        (self.home / '.agent-harness/state').write_text('not a directory\n', encoding='utf-8')
-        codegraph = {'hook_event_name': 'PostToolUse', 'session_id': 'example', 'cwd': str(repo),
-                     'tool_name': 'Bash', 'tool_input': {'command': 'codegraph explore x'},
-                     'tool_result': {'result_type': 'success', 'text_result_for_llm': ''}}
-        result = installed('PostToolUse', 'posttool', json.dumps(codegraph))
-        self.assertTrue(result['additionalContext'])
-        self.assertEqual(installed('PreToolUse', 'pretool', json.dumps(search))['permissionDecision'], 'deny')
-
-        transcript = self.home / 'transcript.jsonl'
-        transcript.write_text('{"type":"user","message":{"content":"search"}}\n', encoding='utf-8')
-        guard = self.home / '.claude/hooks/enforce_memory_graph.py'
-        event = {**search, 'transcript_path': str(transcript)}
-        for flag in ([], ['--codex']):
-            with self.subTest(agent=flag):
-                result = subprocess.run([sys.executable, str(guard), 'pretool', *flag], input=json.dumps(event),
-                                        capture_output=True, encoding='utf-8', env=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'], 'deny')
-        transcript.write_text(json.dumps({'type': 'assistant', 'message': {'content': [
-            {'type': 'tool_use', 'name': 'mcp__codegraph__explore', 'input': {}}]}}) + '\n', encoding='utf-8')
-        result = subprocess.run([sys.executable, str(guard), 'pretool'], input=json.dumps(event),
-                                capture_output=True, encoding='utf-8', env=env)
-        self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
-
-    def test_copilot_does_not_treat_a_transcript_start_as_success(self):
-        (self.home / '.copilot').mkdir()
-        harness('install', '--home', str(self.home), '--agents', 'copilot')
-        repo = self.home / 'indexed'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.codegraph').mkdir()
-        transcript = self.home / 'transcript.jsonl'
-        transcript.write_text(json.dumps({'type': 'tool.execution_start', 'data': {
-            'toolName': 'run_in_terminal', 'arguments': {'command': 'codegraph explore x'}}}) + '\n',
-            encoding='utf-8')
-        hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
-        shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        command = next(h[shell_key] for h in hooks['hooks']['preToolUse']
-                       if 'enforce_memory_graph.py pretool' in h[shell_key])
-        shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
-        env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
-        event = {'hook_event_name': 'PreToolUse', 'session_id': 'example', 'cwd': str(repo),
-                 'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}, 'transcript_path': str(transcript)}
-        result = subprocess.run([*shell, command], input=json.dumps(event), capture_output=True,
-                                encoding='utf-8', env=env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['permissionDecision'], 'deny')
-
-    def test_codegraph_nonzero_shell_exit_does_not_unlock_search(self):
-        (self.home / '.copilot').mkdir()
-        harness('install', '--home', str(self.home), '--agents', 'copilot')
-        repo = self.home / 'indexed'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.codegraph').mkdir()
-        hooks = json.loads((self.home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
-        shell_key = 'powershell' if os.name == 'nt' else 'bash'
-        shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
-        env = {**os.environ, 'HOME': str(self.home), 'USERPROFILE': str(self.home)}
-        post = next(h[shell_key] for h in hooks['hooks']['postToolUse']
-                    if 'enforce_memory_graph.py posttool' in h[shell_key])
-        pre = next(h[shell_key] for h in hooks['hooks']['preToolUse']
-                   if 'enforce_memory_graph.py pretool' in h[shell_key])
-        event = {'hook_event_name': 'PostToolUse', 'session_id': 'example', 'cwd': str(repo),
-                 'tool_name': 'Bash', 'tool_input': {'command': 'codegraph query --bad-flag'},
-                 'tool_result': {'result_type': 'success', 'text_result_for_llm':
-                                 'error: unknown option\n<shellId: 124 completed with exit code 1>'}}
-        result = subprocess.run([*shell, post], input=json.dumps(event), capture_output=True,
-                                encoding='utf-8', env=env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        search = {'hook_event_name': 'PreToolUse', 'session_id': 'example', 'cwd': str(repo),
-                  'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}}
-        result = subprocess.run([*shell, pre], input=json.dumps(search), capture_output=True,
-                                encoding='utf-8', env=env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['permissionDecision'], 'deny')
 
     def test_render_has_every_section_and_its_own_orchestration(self):
         text = harness('render', 'copilot')
@@ -1262,7 +1149,7 @@ class Copilot(unittest.TestCase):
         # Copilot runs `bash` on macOS/Linux and `powershell` on Windows; one key per PC, with the full interpreter.
         shell = 'powershell' if os.name == 'nt' else 'bash'
         # camelCase events: VS Code flags PascalCase ones as the deprecated Local hook format.
-        self.assertEqual(set(hooks['hooks']), {'preToolUse', 'postToolUse', 'sessionEnd', 'agentStop'})
+        self.assertEqual(set(hooks['hooks']), {'preToolUse', 'agentStop'})
         commands = [h[shell] for h in hooks['hooks']['preToolUse']]
         keys = {key for h in hooks['hooks']['preToolUse'] for key in h}
         self.assertEqual(keys & {'bash', 'powershell', 'args'}, {shell})
@@ -1273,8 +1160,8 @@ class Copilot(unittest.TestCase):
         guard = f'{self.home.as_posix()}/.claude/hooks/enforce_memory_graph.py'
         self.assertEqual(len(stop), 1)
         self.assertIn(f'{guard} evidence --copilot', stop[0])
-        self.assertIn(f'{guard} pretool --copilot', ' '.join(commands))
-        self.assertEqual(len(commands), 3)
+        # Copilot has no matcher and starts a shell per hook, so one process guards every tool call.
+        self.assertEqual(len(commands), 1)
         self.assertIn('no changes', harness('install', '--home', str(self.home)))
 
     def test_nothing_for_copilot_when_it_is_not_installed(self):
@@ -1410,66 +1297,25 @@ class CopilotHarness(unittest.TestCase):
         rules.parent.mkdir()
         rules.write_text('old\n', encoding='utf-8')
         patch = f'*** Begin Patch\n*** Update File: {rules.as_posix()}\n@@\n-old\n+new\n*** End Patch\n'
-        self.hook('harness_guards.py', 'backup', {
+        self.hook('harness_guards.py', 'bash', {
             'toolName': 'apply_patch', 'toolArgs': patch, 'sessionId': 's1', 'cwd': str(self.home)})
         saved = list((self.home / '.claude' / 'backups').glob('copilot__copilot-instructions.md.*'))
         self.assertEqual([p.read_text(encoding='utf-8') for p in saved], ['old\n'])
-
-    def indexed_repo(self):
-        repo = self.home / 'repo'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.codegraph').mkdir()
-        return repo
-
-    def marker(self, session):
-        return self.home / '.agent-harness' / 'state' / 'codegraph' / hashlib.sha256(session.encode()).hexdigest()
-
-    def test_codegraph_guard_knows_the_runtime_search_tools(self):
-        repo = self.indexed_repo()
-        searches = (('rg', {'pattern': 'x'}), ('grep', {'pattern': 'x'}), ('glob', {'pattern': '*.py'}),
-                    ('bash', {'command': 'rg x'}))
-        for name, args in searches:
-            out = self.hook('enforce_memory_graph.py', 'pretool',
-                            {'toolName': name, 'toolArgs': args, 'sessionId': 's2', 'cwd': str(repo)})
-            self.assertEqual(out and out['permissionDecision'], 'deny', name)
-        self.marker('s2').parent.mkdir(parents=True)
-        self.marker('s2').touch()
-        self.assertIsNone(self.hook('enforce_memory_graph.py', 'pretool',
-                                    {'toolName': 'rg', 'toolArgs': {'pattern': 'x'}, 'sessionId': 's2', 'cwd': str(repo)}))
-
-    def test_mixed_payload_keeps_its_snake_case_fields(self):
-        # A payload may carry camelCase sessionId beside snake_case tool fields; none may be blanked.
-        repo = self.indexed_repo()
-        out = self.hook('enforce_memory_graph.py', 'pretool', {
-            'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}, 'session_id': 's6', 'sessionId': 's6', 'cwd': str(repo)})
-        self.assertEqual(out and out['permissionDecision'], 'deny')
 
     def test_json_encoded_patch_on_global_config_is_backed_up(self):
         rules = self.home / '.copilot' / 'copilot-instructions.md'
         rules.parent.mkdir()
         rules.write_text('old\n', encoding='utf-8')
         patch = f'*** Begin Patch\n*** Update File: {rules.as_posix()}\n@@\n-old\n+new\n*** End Patch\n'
-        self.hook('harness_guards.py', 'backup', {
+        self.hook('harness_guards.py', 'bash', {
             'toolName': 'apply_patch', 'toolArgs': json.dumps(patch), 'sessionId': 's7', 'cwd': str(self.home)})
         self.assertEqual(len(list((self.home / '.claude' / 'backups').glob('copilot__copilot-instructions.md.*'))), 1)
 
-    def test_codegraph_guard_sees_searches_typed_into_a_shell(self):
-        repo = self.indexed_repo()
-        out = self.hook('enforce_memory_graph.py', 'pretool', {
-            'toolName': 'write_bash', 'toolArgs': {'shellId': 'a', 'input': 'rg x{enter}'}, 'sessionId': 's8', 'cwd': str(repo)})
-        self.assertEqual(out and out['permissionDecision'], 'deny')
-
-    def test_successful_codegraph_command_is_recorded(self):
-        self.hook('enforce_memory_graph.py', 'posttool', {
-            'toolName': 'bash', 'toolArgs': {'command': 'codegraph explore "auth"'}, 'sessionId': 's3', 'cwd': '.',
-            'toolResult': {'resultType': 'success', 'textResultForLlm': 'found\n<shellId: 1 completed with exit code 0>'}})
-        self.assertTrue(self.marker('s3').is_file())
-
-    def test_session_end_clears_the_marker(self):
-        self.marker('s4').parent.mkdir(parents=True)
-        self.marker('s4').touch()
-        self.hook('enforce_memory_graph.py', 'sessionend', {'sessionId': 's4', 'cwd': '.', 'reason': 'complete'})
-        self.assertFalse(self.marker('s4').exists())
+    def test_a_retired_mode_from_an_older_config_does_nothing(self):
+        # A PC that reinstalled one agent still has configs calling the CodeGraph modes against the new script.
+        for mode in ('pretool', 'posttool', 'sessionend'):
+            self.assertIsNone(self.hook('enforce_memory_graph.py', mode, {'toolName': 'rg', 'toolArgs': {'pattern': 'x'},
+                                                                          'sessionId': 's', 'cwd': '.'}), mode)
 
     def test_evidence_gate_reads_runtime_tool_names(self):
         patch = {'type': 'tool.execution_start', 'data': {
@@ -2207,18 +2053,15 @@ class Doctor(unittest.TestCase):
 
 
 class Delegation(unittest.TestCase):
-    REASONS = ('**Exploration**', 'about 5 sequential lookups', '**Parallel writers**',
-               'about 100 changed lines', '**Noisy checks**', '**Independent review**',
-               'Risk line names an item', '**Context backstop**', 'about 150k tokens')
-    GONE = ('Delegation is mandatory, not optional, when any trigger below applies',
-            'Proactively delegate', 'required by the selected Standard or Critical assurance level')
+    KEPT = ('Work inline by default', '`implementation-worker`', '`test-runner`', '`independent-reviewer`',
+            'Two writers do not edit the same file')
+    GONE = ('delegating is mandatory', 'Proactively delegate', '**Context backstop**', 'name the reason in one line')
 
-    def test_inline_by_default_with_named_reasons(self):
-        for agent in ('claude', 'codex'):
+    def test_inline_by_default_and_a_subagent_only_when_it_pays(self):
+        for agent in ('claude', 'codex', 'copilot'):
             text = harness('render', agent)
-            for phrase in self.REASONS:
+            for phrase in self.KEPT:
                 self.assertTrue(phrase in text, f'{agent}: missing {phrase!r}')
-            self.assertTrue('name the reason in one line' in text, f'{agent}: missing reason rule')
             for phrase in self.GONE:
                 self.assertFalse(phrase in text, f'{agent}: still has {phrase!r}')
 

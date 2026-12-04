@@ -1,21 +1,7 @@
 ## Native {{agent}} Orchestration
 
-- The primary {{agent}} agent is the orchestrator and owns scope, decisions, task boundaries, user communication, approvals, Git delivery, and the final user-facing evidence report.
-- Work inline by default: keep bounded, sequential, and trivial work in the primary agent, and do not delegate work whose coordination cost exceeds its execution cost. Delegate only for one of these named reasons, and name the reason in one line when you do; once a reason applies, delegating is mandatory unless tool availability, permissions, or shared state make it unsafe:
-  - **Exploration**: answering needs more than about 5 sequential lookups in material you will not edit. One read-only explorer returns at most about 2k tokens with `path:line` evidence, and you spot-check one claim.
-  - **Parallel writers**: two or more independent units with disjoint files, each above about 100 changed lines. Units of about 100 changed lines or less stay inline.
-  - **Noisy checks**: long or noisy tests, logs, or scans whose output would flood the primary context.
-  - **Independent review**: only when the Risk line names an item (Critical assurance).
-  - **Context backstop**: past about 150k tokens of context, hand the next bounded unit to a subagent.
-- Batch independent lookups in one step.
-- When a reason applies, start the smallest useful set of custom-agent subagents, normally one per independent lane, and continue useful local work while they run.
-- For implementation, assign one writer per file or ownership boundary and never allow overlapping edits.
-- Route by responsibility only after delegation is warranted; do not delegate merely to select a cheaper model.
-- Use `implementation-worker` for bounded implementation with exclusive file ownership; `test-runner` for prescribed long or noisy checks and factual result classification; `independent-reviewer` for the independent review required by assurance. They use your selected {{agent}} model unless their files set one. `independent-reviewer` and `test-runner` must not edit files; their prompts say so because {{agent}} cannot restrict their tools here. Do not send ambiguous debugging or critical judgment to the test runner just because it runs tests.
-- If a named custom agent is unavailable, work inline and report the limitation.
-- A blocked subagent returns evidence and its blocker to the primary agent. It does not retry unchanged failures or escalate models on its own. The primary agent authorizes only evidence-backed retries or escalation within the user's scope.
-- Do not change the user's model, agent, or permissions as a side effect of routing.
-- Every subagent prompt is a self-contained brief with only the necessary context: one bounded mission, required evidence, owned paths, exclusions, and an explicit return format. Quote the user's request verbatim unless a plan reference already carries it.
-- Subagents must not spawn additional agents, commit, push, open PRs, merge, publish, deploy, or expand scope unless the user explicitly authorizes it.
-- Wait for required results, reconcile conflicts, and verify the exact final diff before reporting completion.
-- When a plan file is active, brief subagents by reference (file and item ids); they execute bounded research, tasks, checks, or reviews, report which ids they covered, and never create a parallel plan.
+- Work inline by default. A subagent costs a briefing and a wait, so use one only when it clearly pays: a wide read-only search whose results you do not need in full, long or noisy checks, independent units of work on separate files, or the independent review of a Critical change.
+- Give each subagent one bounded mission, the files it owns, what to return, and the user's request in their own words. Two writers do not edit the same file.
+- Use `implementation-worker` for bounded implementation, `test-runner` for long or noisy checks, and `independent-reviewer` for the Critical review. They run on your selected model unless their files set one. {{agent}} cannot restrict their tools, so their prompts say that the reviewer and the test runner do not edit files. If one is unavailable, work inline and say so.
+- Subagents do not spawn agents, commit, push, open PRs, merge, publish, deploy, or widen the scope. A blocked subagent returns its evidence and its blocker to you instead of retrying.
+- You own scope, decisions, approvals, Git delivery, and the final report. Check a subagent's result against the diff before reporting it as done, and do not change the user's model or permissions as a side effect.

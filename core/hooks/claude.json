@@ -23,17 +23,6 @@
   ],
   "PreToolUse": [
     {
-      "matcher": "Grep|Glob|Bash|PowerShell",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "{python}",
-          "args": ["{claude_hooks}/enforce_memory_graph.py", "pretool"],
-          "timeout": 5
-        }
-      ]
-    },
-    {
       "matcher": "Bash|PowerShell",
       "hooks": [
         {

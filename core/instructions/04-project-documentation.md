@@ -1,6 +1,5 @@
 ## Project Documentation
 
-- Keep durable team conventions in version-controlled repository documentation, not only in chat or personal memory.
-- Keep the nearest applicable `AGENTS.md` compact. When a repository has detailed docs, maintain a `## Documentation map` that points to relevant areas or files so agents load only what the task needs.
-- Do not create a documentation tree for routine work. Promote a convention only when the user invokes `{{cmd}}promote-project-convention`. If they ask in words, point them to that command.
-- Treat stable conventions as documentation, not as implementation plans or backlogs. Plan files are working state, never documentation.
+- Durable team conventions belong in version-controlled repository documentation, not only in chat or memory.
+- Keep the nearest `AGENTS.md` compact. When a repository has detailed docs, keep a `## Documentation map` there that points to them, so agents load only what the task needs.
+- Promote a convention only when the user invokes `{{cmd}}promote-project-convention`; if they ask in words, point them to that command. Plan files are working state, not documentation.

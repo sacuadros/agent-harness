@@ -1,14 +1,10 @@
 ## Change Safety & Delivery Evidence
 
-- Before non-trivial changes, confirm the repository root, Git status, exact scope, and unrelated work to preserve.
-- Before modifying global configuration, create a timestamped backup and identify the rollback path.
-- Assurance comes from the classification in {{flow}} (step 2), never from the implementation route or file count. Each level requires:
-  - **Basic**: one focused check and exact-diff readback.
-  - **Standard**: the smallest useful regression check; broaden validation or review only when evidence warrants it.
-  - **Critical**: the Critical rungs of the `verification-ladders` skill for every surface the change touches, and one fresh independent review when permitted and useful.
-- Apply the smallest assurance set that covers the risk: a higher level replaces lower-level checklists, and no equivalent check or review runs twice. Once the authorized scope, required checks, and guardrails are met, deliver. Add or repeat research, checks, reviews, or artifacts only for a specific unresolved gap, a relevant change, or a separately authorized delivery gate.
-- Evidence applies only to the exact change. Reuse it only while content, paths, base branch, target environment, and delivery range remain unchanged; otherwise invalidate and rerun the affected checks or review.
-- After a cwd, worktree, Git, merge, test-environment, or unknown-mutation incident, inspect repository and provider state before retrying. Name a recovery command only when it can resolve the current block.
-- Commits are Conventional Commits planned as work units (`work-unit-commits` skill), with no `Co-Authored-By` trailers or other AI attribution in commits or PR descriptions.
-- Commit, push, or PR reuses the checks already run on that exact change; run only the ones it lacks.
-- Report in prose sized to the work: the verified outcome, exact files, checks run, every failed, skipped, or pending check, findings, unverified aspects, and which of local, committed, pushed, merged, and deployed apply.
+- Verify in proportion to the risk named in {{flow}}:
+  - **Standard** (most work): after the last edit, run the focused check that would fail if the change were wrong. For a user-facing flow, also try it in a real browser.
+  - **Critical**: when the work is complete and before proposing the commit, run the Critical rungs of the `verification-ladders` skill for each surface the change touches, and run one independent review (`independent-reviewer`).
+- Run each check once. Commit, push, or PR reuses the checks already run on that exact change; rerun only what a later edit invalidated.
+- Preserve unrelated work in the tree.
+- After a Git, worktree, or environment incident, inspect the state before retrying.
+- Commits are Conventional Commits planned as work units (`work-unit-commits` skill), without `Co-Authored-By` or other AI attribution in commits or PR descriptions.
+- Close with a short report: what changed, how it was checked, and what was not checked, failed, or is still pending. Say whether it is local, committed, or pushed.

@@ -1,22 +1,7 @@
 ## Native {{agent}} Orchestration
 
-- The main {{agent}} session is the orchestrator and owns scope, decisions, task boundaries, user communication, approvals, Git delivery, and the final user-facing evidence report.
-- Work inline by default: keep bounded, sequential, and trivial work in the main session, and do not delegate work whose coordination cost exceeds its execution cost. Delegate only for one of these named reasons, and name the reason in one line when you do; once a reason applies, delegating is mandatory unless tool availability, permissions, or shared state make it unsafe:
-  - **Exploration**: answering needs more than about 5 sequential lookups in material you will not edit. One read-only explorer returns at most about 2k tokens with `path:line` evidence, and you spot-check one claim.
-  - **Parallel writers**: two or more independent units with disjoint files, each above about 100 changed lines. Units of about 100 changed lines or less stay inline.
-  - **Noisy checks**: long or noisy tests, logs, or scans whose output would flood the main context.
-  - **Independent review**: only when the Risk line names an item (Critical assurance).
-  - **Context backstop**: past about 150k tokens of context, hand the next bounded unit to a subagent.
-- Batch independent lookups in one step.
-- When a reason applies, launch the smallest useful set in a single message so they run concurrently, normally one per independent lane, and continue useful local work while they run.
-- Use the `Explore` agent for read-only exploration. For implementation, assign one writer per file or ownership boundary and never allow overlapping edits.
-- Route by responsibility only after delegation is warranted; do not delegate merely to select a cheaper model.
-- Use `implementation-worker` (sonnet) for bounded implementation with exclusive file ownership; `test-runner` (haiku) for prescribed long or noisy checks and factual result classification; `independent-reviewer` (opus) for the independent review required by assurance. Do not send ambiguous debugging or critical judgment to the test runner just because it runs tests.
-- For an especially difficult analysis that needs the strongest model, use a bounded `general-purpose` agent with an explicit `model: "opus"` and the same review constraints. Critical assurance is never reduced by model routing.
-- If a named agent is unavailable in this session, use `general-purpose` with the same model, ownership, and restrictions; otherwise report the limitation. Never silently substitute a model.
-- A blocked subagent returns evidence and its blocker to the main session. It does not retry unchanged failures or escalate models on its own. The main session authorizes only evidence-backed retries or escalation within the user's scope.
-- Do not change the user's main model, effort, or permission mode as a side effect of routing.
-- Every subagent prompt is a self-contained brief with only the necessary context: one bounded mission, required evidence, owned paths, exclusions, and an explicit return format. Quote the user's request verbatim unless a plan reference already carries it.
-- Subagents must not spawn additional agents, commit, push, open PRs, merge, publish, deploy, or expand scope unless the user explicitly authorizes it.
-- Wait for required results, reconcile conflicts, and verify the exact final diff before reporting completion.
-- When a plan file is active, brief subagents by reference (file and item ids); they execute bounded research, tasks, checks, or reviews, report which ids they covered, and never create a parallel plan.
+- Work inline by default. A subagent costs a briefing and a wait, so use one only when it clearly pays: a wide read-only search whose results you do not need in full, long or noisy checks, independent units of work on separate files, or the independent review of a Critical change.
+- Give each subagent one bounded mission, the files it owns, what to return, and the user's request in their own words. Two writers do not edit the same file.
+- Use `implementation-worker` (sonnet) for bounded implementation, `test-runner` (haiku) for long or noisy checks, `independent-reviewer` (opus) for the Critical review, and the `Explore` agent for read-only searches. If one is unavailable, use `general-purpose` with the same model and limits, or say that you could not.
+- Subagents do not spawn agents, commit, push, open PRs, merge, publish, deploy, or widen the scope. A blocked subagent returns its evidence and its blocker to you instead of retrying.
+- You own scope, decisions, approvals, Git delivery, and the final report. Check a subagent's result against the diff before reporting it as done, and do not change the user's model or permissions as a side effect.

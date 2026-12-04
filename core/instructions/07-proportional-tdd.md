@@ -1,8 +1,7 @@
 ## Proportional Test-Driven Development
 
-- Follow the repository testing policy and reuse its existing test stack.
-- Start with a failing test or executable check for reproducible defects, critical contracts, security or data-safety behavior, and requirements with a precise observable outcome.
-- For other non-trivial logic, leave the smallest focused regression check that would fail if the behavior breaks; test-first is optional when exploration is required.
-- Write one failing test per requested rule and one regression test per touched existing behavior, then stop. Do not prove one behavior twice at different levels; pick cases by equivalence classes and boundaries. Critical assurance may add cases for its named risk.
-- Do not force TDD for documentation, configuration-only changes, mechanical refactors, generated code, or behavior that cannot be tested reliably. State the reason and any unverified risk.
-- When claiming TDD, preserve the Red → Green → Refactor sequence and rerun the focused check after the final diff.
+- Use the repository's own test stack and policy.
+- For a reproducible bug or a requirement with a precise observable outcome, write the failing test first. For other non-trivial logic, leave the smallest regression check that would fail if the behavior broke.
+- Write one test per requested rule and one per existing behavior you touched. Choose cases by equivalence classes and boundaries, and do not prove the same behavior twice at different levels.
+- Documentation, configuration, mechanical refactors, and generated code need no test; say so in a line.
+- Do not weaken, skip, or delete a test to get green without saying so.
