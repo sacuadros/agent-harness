@@ -326,12 +326,28 @@ A rule that never fires and a rule that fires on every turn both need a second l
 
 ### How
 
-`bin/harness stats` reads the Claude Code transcripts under `~/.claude/projects` and prints one column per week:
+`bin/harness stats` reads the sessions each agent keeps on disk and prints one section per agent, with one column per week. For Claude Code it reads the transcripts under `~/.claude/projects`:
 
 - `turns`: prompts the user typed, slash commands and `!` commands included. Task notifications, reminders, and interruptions the app writes as user entries are not counted and do not end a turn.
 - `code turns`: turns that edited a code file, by the evidence gate's own definition of code, and under it how many closed with a `Risk:` line in their last message.
 - `denied <rule>`: tool calls a PreToolUse hook denied.
 - `stopped <rule>`: turns a Stop hook blocked.
+- `skill <name>`: skills the model loaded with its Skill tool. A skill the user called with a slash command is not counted.
+
+For Copilot it reads `~/.copilot/session-state/<session>/events.jsonl`:
+
+- `model <name> turns`, `median s per turn`, `median tools per turn`: a turn runs from a user message to the last reply before the next one, so it includes the time the user took to approve something. Its model is the one that wrote most of its messages.
+- `denied <rule>` and `stopped <rule>`: a tool call Copilot marked as denied by the hook, and an `agentStop` hook that answered `block`.
+- `skill <name>`: calls to Copilot's `skill` tool.
+- `hook <type> calls`, `median ms`, `max ms`: the time between Copilot's own `hook.start` and `hook.end` events. One pair covers every command behind that hook type, the harness guards and any other tool's hooks together. A hook type that never took 5 ms has no command behind it and is left out.
+
+For Codex it reads the rollouts under `~/.codex/sessions`:
+
+- `model <name>` rows as in Copilot, with the duration Codex records when a task completes. Interrupted turns and subagent rollouts are not counted.
+- `denied <rule>`: a tool output that opens with `Command blocked by PreToolUse hook:`. `stopped <rule>`: the prompt a Stop hook injected.
+- `skill <name>`: commands that read a `skills/<name>/SKILL.md` file, which is how Codex loads a skill. Reading that file for another reason counts too.
+
+A turn whose prompt opens with `probe:<name>` is also listed in a `Probes` section, one line per run, with its agent, model, seconds, tool calls, denials, Stop blocks, and skills. [`probes.md`](probes.md) has four fixed prompts to paste by hand, so the same task can be compared before and after a change to the harness, or between agents and models.
 
 Rules are grouped by the label their reason text opens with: `CodeGraph primero`, `Evidencia`, `Riesgo`, and `Regla global:` plus its first clause. No list of rules is hardcoded, so a hook removed in an earlier commit still shows in the weeks before its removal. The `denied CodeGraph primero` rows only appear in weeks before that hook was removed. On the Mac where this was written, the memory Stop hook blocked about ten turns a week until the commit that removed it.
 
@@ -339,7 +355,9 @@ Rules are grouped by the label their reason text opens with: `CodeGraph primero`
 
 - The transcript format is undocumented. The command reads it as Claude Code 2.1.x writes it: a denial is an errored tool result that starts with `PreToolUse:<tool> hook error:`, and a Stop block is a user entry that starts with `Stop hook feedback:`.
 - An `ask` that the user approved leaves no hook trace, so the report shows what the guards stopped and not what they asked about.
-- Codex and Copilot sessions are not read.
+- The Copilot and Codex session formats are undocumented too. They were read as Copilot 1.0.x and the Codex rollouts of November 2026 write them, on a Mac. On Windows the Copilot folder is expected under `%USERPROFILE%\.copilot`; that has not been checked.
+- Codex does not record how long a hook took, and Claude Code's turn time is not reported outside probes.
+- A probe is one run by hand. Models vary between runs, so one line is an anecdote; run a probe three times on each side when a difference matters.
 - A count says how often a rule fired, not whether it was right to fire.
 - A code turn without a `Risk:` line is not always a miss: the line closes a code change, and a change can span several turns. Edits made by subagents sit in their own transcripts and are not counted.
 

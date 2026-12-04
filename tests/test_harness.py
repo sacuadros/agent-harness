@@ -1400,12 +1400,27 @@ class RiskPaths(unittest.TestCase):
 
 
 class Stats(unittest.TestCase):
-    """`harness stats` counts hook interventions per week from Claude Code transcripts."""
+    """`harness stats` reports per week, from the sessions Claude Code, Copilot and Codex keep on disk."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
+        self.now = datetime.now(timezone.utc)
+
+    def write_copilot(self, *events, session='s1'):
+        folder = self.home / '.copilot' / 'session-state' / session
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'events.jsonl').write_text('\n'.join(json.dumps(e, ensure_ascii=False) for e in events), encoding='utf-8')
+
+    def event(self, kind, at_ms=0, days_ago=0, **data):
+        when = self.now - timedelta(days=days_ago, minutes=5) + timedelta(milliseconds=at_ms)
+        return {'type': kind, 'timestamp': when.isoformat(timespec='milliseconds').replace('+00:00', 'Z'), 'data': data}
+
+    def hook(self, kind, ms, at_ms=0, days_ago=0):
+        key = f'{kind}-{at_ms}-{days_ago}'
+        return [self.event('hook.start', at_ms, days_ago, hookInvocationId=key, hookType=kind),
+                self.event('hook.end', at_ms + ms, days_ago, hookInvocationId=key, hookType=kind, success=True)]
 
     def write(self, *entries, name='s.jsonl'):
         project = self.home / '.claude' / 'projects' / 'p'
@@ -1490,6 +1505,163 @@ class Stats(unittest.TestCase):
         self.write(self.entry('pregunta vieja', days_ago=60))
         self.assertIn('no Claude Code transcripts in the last 14 days', self.stats('--days', '14'))
         self.assertIn('no Claude Code transcripts in the last 28 days', run('stats', '--home', str(self.home / 'absent')).stdout)
+
+    def test_copilot_hook_time_per_week_by_hook_type(self):
+        self.write_copilot(
+            *self.hook('preToolUse', 100), *self.hook('preToolUse', 300, at_ms=1000), *self.hook('preToolUse', 200, at_ms=2000),
+            *self.hook('agentStop', 50, at_ms=3000),
+            *self.hook('sessionStart', 1),  # no command behind it: never reaches 5 ms, so it is left out
+            *self.hook('preToolUse', 9000, days_ago=60),
+            self.event('hook.start', at_ms=5000, hookInvocationId='open', hookType='preToolUse'),  # the session died first
+            {'type': 'hook.end'}, {'unexpected': 'shape'})
+        out = self.stats('--days', '14')
+        for row in (r'hook preToolUse calls\s+3', r'hook preToolUse median ms\s+200', r'hook preToolUse max ms\s+300',
+                    r'hook agentStop calls\s+1', r'hook agentStop median ms\s+50', r'hook agentStop max ms\s+50'):
+            self.assertRegex(out, rf'(?m)^{row}$')
+        self.assertNotIn('sessionStart', out)
+        self.assertIn('Copilot, last 14 days', out)
+
+    def copilot_turn(self, at_ms, seconds, tools, *models):
+        return [self.event('user.message', at_ms),
+                *(self.event('assistant.message', at_ms + 1, model=model) for model in models),
+                *(self.event('tool.execution_start', at_ms + 2, toolName='bash', model=models[0]) for _ in range(tools)),
+                self.event('assistant.turn_end', at_ms + 500), self.event('assistant.turn_end', at_ms + seconds * 1000)]
+
+    def test_copilot_turns_time_and_tools_by_model(self):
+        self.write_copilot(
+            *self.copilot_turn(0, 10, 2, 'gpt-a', 'gpt-a', 'gpt-b'),  # the model that wrote most of the turn
+            *self.copilot_turn(60_000, 30, 4, 'gpt-a'),
+            *self.copilot_turn(120_000, 5, 0, 'gpt-b'),
+            self.event('user.message', 180_000), self.event('assistant.message', 180_001, model='gpt-b'))  # still running
+        out = self.stats('--days', '14')
+        for row in (r'model gpt-a turns\s+2', r'model gpt-a median s per turn\s+20', r'model gpt-a median tools per turn\s+3',
+                    r'model gpt-b turns\s+1', r'model gpt-b median s per turn\s+5', r'model gpt-b median tools per turn\s+0'):
+            self.assertRegex(out, rf'(?m)^{row}$')
+
+    def test_copilot_denials_and_stop_blocks_by_rule(self):
+        def denied(reason, code='denied'):
+            return self.event('tool.execution_complete', success=False, error={'message': reason, 'code': code})
+
+        self.write_copilot(
+            denied('Denied by preToolUse hook: Regla global: usa Conventional Commits (tipo(scope): resumen).'),
+            denied('Denied by preToolUse hook (unable to ask user for confirmation): Regla global: git push requiere autorización.'),
+            denied('Denied by preToolUse hook: Regla global: usa Conventional Commits (otro).'),
+            denied('exit status 1', code='failure'),  # the command failed on its own
+            self.event('hook.end', hookInvocationId='x', hookType='agentStop', success=True,
+                       output={'decision': 'block', 'reason': 'Evidencia: este turno editó 1 archivo de código.\nRiesgo: rutas de migrations.'}),
+            self.event('hook.end', hookInvocationId='y', hookType='agentStop', success=True))
+        out = self.stats('--days', '14')
+        for row in (r'denied\s+Regla global: usa Conventional Commits\s+2', r'denied\s+Regla global: git push\s+1',
+                    r'stopped\s+Evidencia\s+1', r'stopped\s+Riesgo\s+1'):
+            self.assertRegex(out, rf'(?m)^{row}$')
+        self.assertEqual(len(re.findall(r'(?m)^(?:denied|stopped) ', out)), 4, out)
+
+    def write_codex(self, *entries, name='rollout-a.jsonl'):
+        folder = self.home / '.codex' / 'sessions' / '2026' / '12' / '04'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text('\n'.join(json.dumps(e, ensure_ascii=False) for e in entries), encoding='utf-8')
+
+    def rollout(self, kind, days_ago=0, **payload):
+        return {**self.event(kind, days_ago=days_ago), 'payload': payload}
+
+    def codex_turn(self, seconds, tools):
+        return [self.rollout('event_msg', type='task_started'),
+                *(self.rollout('event_msg', type='item_completed', item={'type': 'CommandExecution', 'command': ['ls']})
+                  for _ in range(tools)),
+                self.rollout('event_msg', type='task_complete', duration_ms=seconds * 1000)]
+
+    def test_codex_turns_by_model_and_hook_decisions_by_rule(self):
+        def output(*texts):
+            return self.rollout('response_item', type='custom_tool_call_output',
+                                output=[{'type': 'input_text', 'text': text} for text in texts])
+
+        self.write_codex(
+            self.rollout('session_meta', source='vscode'), self.rollout('turn_context', model='gpt-x'),
+            *self.codex_turn(10, 2), *self.codex_turn(30, 4),
+            self.rollout('event_msg', type='task_started'),
+            self.rollout('event_msg', type='turn_aborted', reason='interrupted', duration_ms=99000),  # not a finished turn
+            output('Script failed\nOutput:\n', 'Script error:\nCommand blocked by PreToolUse hook: Regla global: usa '
+                   'Conventional Commits (tipo(scope): resumen). Command: git commit -m wip'),
+            output('docs say: Command blocked by PreToolUse hook: Regla global: no leer credenciales'),  # a file that quotes it
+            self.rollout('event_msg', type='item_completed', item={'type': 'HookPrompt', 'fragments': [
+                {'text': 'Evidencia: este turno editó 1 archivo de código.', 'hookRunId': 'stop:7:/h/.codex/hooks.json'}]}),
+            self.rollout('event_msg', type='task_complete', duration_ms=5000, days_ago=60))
+        self.write_codex(self.rollout('session_meta', source={'subagent': {'other': 'guardian'}}),
+                         self.rollout('turn_context', model='gpt-sub'), *self.codex_turn(7, 1), name='rollout-sub.jsonl')
+        out = self.stats('--days', '14')
+        codex = out[out.index('Codex, last 14 days'):]
+        for row in (r'model gpt-x turns\s+2', r'model gpt-x median s per turn\s+20', r'model gpt-x median tools per turn\s+3',
+                    r'denied\s+Regla global: usa Conventional Commits\s+1', r'stopped\s+Evidencia\s+1'):
+            self.assertRegex(codex, rf'(?m)^{row}$')
+        self.assertNotIn('gpt-sub', out)
+        self.assertEqual(len(re.findall(r'(?m)^(?:denied|stopped) ', codex)), 2, codex)
+
+    def test_skills_loaded_per_agent(self):
+        def loads(skill):
+            return {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': skill}}]}}
+
+        self.write(self.entry('planea esto'), loads('backlog'), loads('pair'), self.entry('sigue'), loads('pair'))
+        self.write_copilot(self.event('user.message'),
+                           self.event('tool.execution_start', toolName='skill', arguments={'skill': 'unslop'}),
+                           self.event('tool.execution_start', toolName='bash', arguments={'command': 'ls skills/pair/SKILL.md'}))
+        self.write_codex(
+            self.rollout('session_meta', source='vscode'),
+            self.rollout('event_msg', type='item_completed', item={
+                'type': 'CommandExecution', 'command': ['bash', '-lc', 'cat /h/.codex/skills/systematic-debugging/SKILL.md']}),
+            self.rollout('event_msg', type='item_completed', item={'type': 'CommandExecution', 'command': ['bash', '-lc', 'ls']}))
+        out = self.stats('--days', '14')
+        claude, copilot, codex = re.split(r'\n(?=Copilot, last|Codex, last)', out)
+        self.assertEqual(re.findall(r'(?m)^skill\s+(\S+)\s+(\d+)$', claude), [('backlog', '1'), ('pair', '2')])
+        self.assertEqual(re.findall(r'(?m)^skill\s+(\S+)\s+(\d+)$', copilot), [('unslop', '1')])
+        self.assertEqual(re.findall(r'(?m)^skill\s+(\S+)\s+(\d+)$', codex), [('systematic-debugging', '1')])
+
+    def test_probe_turns_are_listed_one_line_per_run(self):
+        self.write(self.entry('arregla el bug'))
+        self.assertNotIn('Probes', self.stats())
+
+        def tool(name, **given):
+            return {'type': 'tool_use', 'name': name, 'input': given}
+
+        self.write(
+            self.entry('probe:direct crea slugify.py con su prueba'),
+            {**self.event('assistant', 12_000), 'message': {'model': 'claude-x', 'content': [
+                tool('Bash', command='ls'), tool('Skill', skill='pair')]}},
+            self.entry(self.result('PreToolUse:Bash hook error: Regla global: usa Conventional Commits (x).')),
+            self.entry('una pregunta normal'), {**self.event('assistant', 99_000), 'message': {'content': [tool('Bash')]}})
+        self.write_copilot(
+            self.event('user.message', content='probe:direct crea slugify.py con su prueba'),
+            self.event('assistant.message', 1, model='gpt-a'),
+            self.event('tool.execution_start', 2, toolName='bash', arguments={'command': 'ls'}),
+            self.event('tool.execution_start', 3, toolName='skill', arguments={'skill': 'unslop'}),
+            self.event('tool.execution_complete', 4, success=False,
+                       error={'code': 'denied', 'message': 'Denied by preToolUse hook: Regla global: git push requiere x.'}),
+            self.event('assistant.turn_end', 20_000),
+            self.event('hook.end', 20_100, hookInvocationId='s', hookType='agentStop', success=True,
+                       output={'decision': 'block', 'reason': 'Evidencia: este turno editó código.'}),
+            self.event('assistant.turn_end', 26_000),
+            *self.copilot_turn(60_000, 5, 1, 'gpt-a'))
+        self.write_codex(
+            self.rollout('session_meta', source='vscode'), self.rollout('turn_context', model='gpt-x'),
+            self.rollout('event_msg', type='task_started'),
+            self.rollout('event_msg', type='item_completed', item={
+                'type': 'UserMessage', 'content': [{'type': 'text', 'text': 'probe:direct crea slugify.py con su prueba'}]}),
+            self.rollout('event_msg', type='item_completed', item={'type': 'CommandExecution', 'command': ['bash', '-lc', 'ls']}),
+            self.rollout('event_msg', type='task_complete', duration_ms=30_000),
+            *self.codex_turn(7, 1))
+        probes = self.stats().split('Probes', 1)[1]
+        day = r'\d{4}-\d\d-\d\d'
+        for row in (rf'direct\s+{day}\s+Claude Code\s+claude-x\s+12\s+2\s+1\s+0\s+pair',
+                    rf'direct\s+{day}\s+Copilot\s+gpt-a\s+26\s+2\s+1\s+1\s+unslop',
+                    rf'direct\s+{day}\s+Codex\s+gpt-x\s+30\s+1\s+0\s+0\s+-'):
+            self.assertRegex(probes, rf'(?m)^{row}$')
+        self.assertEqual(len(re.findall(rf'(?m)^\S+\s+{day} ', probes)), 3, probes)
+
+    def test_codex_without_sessions_says_so(self):
+        self.assertIn('no Codex sessions in the last 14 days', self.stats('--days', '14'))
+
+    def test_copilot_without_sessions_says_so(self):
+        self.write_copilot(*self.hook('preToolUse', 100, days_ago=60))
+        self.assertIn('no Copilot sessions in the last 14 days', self.stats('--days', '14'))
 
 
 FAKE_ENGRAM = """import os, sqlite3, sys

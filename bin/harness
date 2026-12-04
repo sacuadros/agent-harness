@@ -25,6 +25,7 @@ import queue
 import re
 import shlex
 import shutil
+import statistics
 import subprocess
 import threading
 import http.client
@@ -1546,6 +1547,7 @@ def doctor(home, agent=None):
 # How Claude Code 2.1.x transcripts record a hook decision. The format is undocumented: read as observed.
 HOOK_DENIAL = re.compile(r'PreToolUse:\S+ hook error: ')
 STOP_FEEDBACK = 'Stop hook feedback:\n'
+COPILOT_DENIAL = re.compile(r'Denied by preToolUse hook[^:]*: ')
 REASON_LABEL = re.compile(r'^[-* \t]*([^:\n]{3,40}): (.*)', re.M)
 # User entries the app writes on its own: they are not prompts and do not end the turn in progress.
 INJECTED = re.compile(r'\s*(?:<(?:task-notification|system-reminder|local-command-)|\[Request interrupted)')
@@ -1565,17 +1567,181 @@ def load_hook(name):
     return module
 
 
+PROBE = re.compile(r'\s*probe:([\w-]+)')
+
+
+def new_probe(prompt):
+    """What `stats` records about a turn whose prompt opens with `probe:<name>`; None for any other turn."""
+    named = PROBE.match(prompt) if isinstance(prompt, str) else None
+    return {'name': named[1], 'model': 'unknown', 'tools': 0, 'denied': 0, 'stopped': 0, 'skills': []} if named else None
+
+
+def probe_run(agent, when, seconds, probe):
+    return (probe['name'], when.date().isoformat(), agent, probe['model'], round(seconds), probe['tools'],
+            probe['denied'], probe['stopped'], ' '.join(probe['skills']) or '-')
+
+
+def week_of(when):
+    return (when - timedelta(days=when.weekday())).date().isoformat()
+
+
+def print_weeks(title, rows, note):
+    """One column per week; rows are (name, {week: number})."""
+    weeks = sorted({week for _, values in rows for week in values})
+    width = max((len(name) for name, _ in rows), default=0) + 1
+    print(title)
+    print(' ' * width + ''.join(f'{week[5:]:>7}' for week in weeks))
+    for name, values in rows:
+        print(name.ljust(width) + ''.join(f'{values.get(week, 0):>7}' for week in weeks))
+    print(note)
+
+
+def copilot_weeks(home, cutoff, probes):
+    """From each Copilot session's events: {week: {hook type: [milliseconds]}}, {week: {model: [(seconds, tools)]}},
+    and {week: Counter of ('denied', rule), ('stopped', rule) and ('skill', name)}."""
+    hooks, turns, rules = {}, {}, {}
+
+    def close(turn):
+        if turn and turn['end'] and turn['end'] >= cutoff:  # a turn still running has no end yet
+            model = turn['models'].most_common(1)[0][0] if turn['models'] else 'unknown'
+            seconds = (turn['end'] - turn['start']).total_seconds()
+            turns.setdefault(week_of(turn['end']), {}).setdefault(model, []).append((seconds, turn['tools']))
+            if turn['probe']:
+                probes.append(probe_run('Copilot', turn['end'], seconds, {**turn['probe'], 'model': model, 'tools': turn['tools']}))
+
+    for path in sorted((home / '.copilot' / 'session-state').glob('*/events.jsonl')):
+        if path.stat().st_mtime < cutoff.timestamp():
+            continue
+        started, turn = {}, None
+        with path.open(encoding='utf-8', errors='replace') as lines:
+            for line in lines:
+                try:
+                    entry = json.loads(line)
+                    kind, data, when = entry['type'], entry['data'], datetime.fromisoformat(entry['timestamp'])
+                    if kind == 'hook.start':
+                        started[data['hookInvocationId']] = when
+                    elif kind == 'hook.end' and when >= cutoff:
+                        output = data.get('output')
+                        if data['hookType'] == 'agentStop' and isinstance(output, dict) and output.get('decision') == 'block':
+                            rules.setdefault(week_of(when), Counter()).update(
+                                ('stopped', label) for label in reason_labels(str(output.get('reason') or '')))
+                            if turn and turn['probe']:
+                                turn['probe']['stopped'] += 1
+                        ms = (when - started.pop(data['hookInvocationId'])) / timedelta(milliseconds=1)
+                        hooks.setdefault(week_of(when), {}).setdefault(data['hookType'], []).append(ms)
+                    elif kind == 'tool.execution_complete' and when >= cutoff:
+                        error = data.get('error') or {}
+                        denial = COPILOT_DENIAL.match(str(error.get('message') or '')) if error.get('code') == 'denied' else None
+                        if denial:
+                            rules.setdefault(week_of(when), Counter()).update(
+                                ('denied', label) for label in reason_labels(error['message'][denial.end():])[:1])
+                            if turn and turn['probe']:
+                                turn['probe']['denied'] += 1
+                    elif kind == 'user.message':
+                        close(turn)
+                        turn = {'start': when, 'end': None, 'models': Counter(), 'tools': 0, 'probe': new_probe(data.get('content'))}
+                    elif turn and kind == 'assistant.message' and data.get('model'):
+                        turn['models'][data['model']] += 1
+                    elif kind == 'tool.execution_start':
+                        if turn:
+                            turn['tools'] += 1
+                        if data.get('toolName') == 'skill' and when >= cutoff:
+                            rules.setdefault(week_of(when), Counter())['skill', str(data['arguments']['skill'])] += 1
+                            if turn and turn['probe']:
+                                turn['probe']['skills'].append(str(data['arguments']['skill']))
+                    elif turn and kind == 'assistant.turn_end':
+                        turn['end'] = when
+                except (ValueError, KeyError, TypeError):
+                    continue
+        close(turn)
+    return hooks, turns, rules
+
+
+CODEX_DENIAL = re.compile(r'(?:Script error:\s*)?\w+ blocked by PreToolUse hook: ')
+CODEX_TOOLS = ('CommandExecution', 'McpToolCall', 'FileChange')
+SKILL_READ = re.compile(r'skills/([\w.-]+)/SKILL\.md')
+
+
+def codex_weeks(home, cutoff, hook, probes):
+    """From each Codex rollout: {week: {model: [(seconds, tools)]}} and
+    {week: Counter of ('denied', rule), ('stopped', rule) and ('skill', name)}."""
+    turns, rules = {}, {}
+    for path in sorted((home / '.codex' / 'sessions').rglob('rollout-*.jsonl*')):
+        if path.stat().st_mtime < cutoff.timestamp():
+            continue
+        model, tools, probe = 'unknown', 0, None
+        for entry in hook.entries(path):
+            try:
+                kind, payload, when = entry['type'], entry['payload'], datetime.fromisoformat(entry['timestamp'])
+                if kind == 'session_meta' and isinstance(payload.get('source'), dict):
+                    break  # a subagent's rollout
+                step = payload.get('type')
+                if kind == 'turn_context':
+                    model = payload.get('model') or model
+                elif step == 'task_started':
+                    tools, probe = 0, None
+                elif step == 'item_completed' and payload['item'].get('type') == 'UserMessage':
+                    probe = new_probe(payload['item']['content'][0]['text'])
+                elif step == 'item_completed' and payload['item'].get('type') in CODEX_TOOLS:
+                    tools += 1
+                    command = payload['item'].get('command')
+                    if command and when >= cutoff:  # Codex loads a skill by reading its file
+                        names = sorted(set(SKILL_READ.findall(command[-1] if isinstance(command, list) else command)))
+                        rules.setdefault(week_of(when), Counter()).update(('skill', name) for name in names)
+                        if probe:
+                            probe['skills'] += names
+                elif when < cutoff:
+                    continue
+                elif step == 'task_complete':
+                    turns.setdefault(week_of(when), {}).setdefault(model, []).append((payload['duration_ms'] / 1000, tools))
+                    if probe:
+                        probes.append(probe_run('Codex', when, payload['duration_ms'] / 1000, {**probe, 'model': model, 'tools': tools}))
+                elif step == 'item_completed' and payload['item'].get('type') == 'HookPrompt':
+                    rules.setdefault(week_of(when), Counter()).update(
+                        ('stopped', label) for part in payload['item'].get('fragments') or ()
+                        if str(part.get('hookRunId', '')).startswith('stop:') for label in reason_labels(str(part.get('text') or '')))
+                    if probe:
+                        probe['stopped'] += 1
+                elif kind == 'response_item' and step in ('custom_tool_call_output', 'function_call_output'):
+                    output = payload.get('output')
+                    for text in [output] if isinstance(output, str) else [p.get('text') for p in output or () if isinstance(p, dict)]:
+                        denial = CODEX_DENIAL.match(text) if isinstance(text, str) else None
+                        if denial:
+                            rules.setdefault(week_of(when), Counter()).update(
+                                ('denied', label) for label in reason_labels(text[denial.end():])[:1])
+                            if probe:
+                                probe['denied'] += 1
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+                continue
+    return turns, rules
+
+
+def turn_and_rule_rows(turns, rules):
+    """Rows for print_weeks: per model its turns, time and tools; then what each rule denied or stopped and each skill loaded."""
+    rows = []
+    for model in sorted({model for per_model in turns.values() for model in per_model}):
+        for name, measure in (('turns', len), ('median s per turn', lambda done: statistics.median(s for s, _ in done)),
+                              ('median tools per turn', lambda done: statistics.median(n for _, n in done))):
+            rows.append((f'model {model} {name}', {week: round(measure(per_model[model]))
+                                                   for week, per_model in turns.items() if model in per_model}))
+    return rows + [(f'{kind:<8}{label}', {week: counts[kind, label] for week, counts in rules.items()})
+                   for kind, label in sorted({key for counts in rules.values() for key in counts})]
+
+
 def stats(home, days):
-    """Per week in Claude Code sessions: hook denials, Stop blocks, and code turns that closed with a Risk line."""
+    """Per week and per agent, from the sessions on disk: what the hooks did, the skills loaded, turn and hook
+    times where the agent records them, and one line per probe turn."""
     hook = load_hook('enforce_memory_graph')  # one definition of "code file" and of the Risk line
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    weeks = {}
+    weeks, probes = {}, []
     projects = home / '.claude' / 'projects'
 
     def close(turn):
         if turn and turn['code']:
             turn['counts']['code turns'] += 1
             turn['counts']['  closed with Risk:'] += turn['risk']
+        if turn and turn['probe']:
+            probes.append(probe_run('Claude Code', turn['end'], (turn['end'] - turn['start']).total_seconds(), turn['probe']))
 
     for path in sorted(projects.rglob('*.jsonl')) if projects.is_dir() else ():
         if path.stat().st_mtime < cutoff.timestamp():
@@ -1589,9 +1755,18 @@ def stats(home, days):
                     entry = json.loads(line)
                     content = (entry.get('message') or {}).get('content')
                     if entry.get('type') == 'assistant':
+                        probe = turn and not entry.get('isSidechain') and turn['probe']
+                        if probe and entry.get('timestamp'):
+                            turn['end'] = datetime.fromisoformat(entry['timestamp'])
+                            probe['model'] = entry['message'].get('model') or probe['model']
                         for part in content if turn and isinstance(content, list) and not entry.get('isSidechain') else ():
+                            if probe and part.get('type') == 'tool_use':
+                                probe['tools'] += 1
+                                probe['skills'] += [str(part['input']['skill'])] if part.get('name') == 'Skill' else []
                             if part.get('type') == 'tool_use' and part.get('name') in hook.EDIT_TOOLS and hook.code_paths(part):
                                 turn['code'] = True
+                            elif part.get('type') == 'tool_use' and part.get('name') == 'Skill':
+                                turn['counts']['skill', str(part['input']['skill'])] += 1
                             elif part.get('type') == 'text' and part.get('text', '').strip():
                                 turn['risk'] = bool(hook.RISK_LINE.search(part['text']))  # the last text of the turn decides
                         continue
@@ -1600,7 +1775,7 @@ def stats(home, days):
                         continue
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
-                counts = weeks.setdefault((when - timedelta(days=when.weekday())).date().isoformat(), Counter())
+                counts = weeks.setdefault(week_of(when), Counter())
                 results = [p for p in content if isinstance(p, dict) and p.get('type') == 'tool_result'] \
                     if isinstance(content, list) else []
                 texts = [p['text'] for p in content if isinstance(p, dict) and isinstance(p.get('text'), str)] \
@@ -1608,11 +1783,13 @@ def stats(home, days):
                 prompt = content if isinstance(content, str) else ' '.join(texts) if texts else None
                 if isinstance(content, str) and content.startswith(STOP_FEEDBACK):
                     counts.update(('stopped', label) for label in reason_labels(content[len(STOP_FEEDBACK):]))
+                    if turn and turn['probe']:
+                        turn['probe']['stopped'] += 1
                 elif prompt is not None and not any(entry.get(k) for k in ('isMeta', 'isSidechain', 'isCompactSummary')) \
                         and not INJECTED.match(prompt):
                     close(turn)  # a prompt: text, or text with an image
                     counts['turns'] += 1
-                    turn = {'counts': counts, 'code': False, 'risk': False}
+                    turn = {'counts': counts, 'code': False, 'risk': False, 'probe': new_probe(prompt), 'start': when, 'end': when}
                 for part in results:
                     if not part.get('is_error'):
                         continue  # a file read that shows a reason is not a denial
@@ -1622,20 +1799,50 @@ def stats(home, days):
                     denial = HOOK_DENIAL.match(str(text or ''))
                     if denial:
                         counts.update(('denied', label) for label in reason_labels(str(text)[denial.end():])[:1])
+                        if turn and turn['probe']:
+                            turn['probe']['denied'] += 1
         close(turn)
-    if not weeks:
+    if weeks:
+        fixed = ['turns', 'code turns', '  closed with Risk:']
+        rules = sorted({key for counts in weeks.values() for key in counts if isinstance(key, tuple)})
+        print_weeks(f'Claude Code, last {days} days, per week (weeks start on Monday, UTC)',
+                    [(name, {week: counts[key] for week, counts in weeks.items()})
+                     for name, key in zip([*fixed, *(f'{kind:<8}{label}' for kind, label in rules)], [*fixed, *rules])],
+                    '`code turns` edited a code file; `denied` and `stopped` are hook decisions by rule. '
+                    'An `ask` the user approved leaves no hook trace, so approvals are not counted. '
+                    '`skill` rows count the skills the model loaded, not the ones you called with a slash command.')
+    else:
         print(f'no Claude Code transcripts in the last {days} days')
-        return 0
-    fixed = ['turns', 'code turns', '  closed with Risk:']
-    rows = sorted({key for counts in weeks.values() for key in counts if isinstance(key, tuple)})
-    names = [*fixed, *(f'{kind:<8}{label}' for kind, label in rows)]
-    width = max(map(len, names)) + 1
-    print(f'Claude Code, last {days} days, per week (weeks start on Monday, UTC)')
-    print(' ' * width + ''.join(f'{week[5:]:>7}' for week in sorted(weeks)))
-    for name, key in zip(names, [*fixed, *rows]):
-        print(name.ljust(width) + ''.join(f'{weeks[week][key]:>7}' for week in sorted(weeks)))
-    print('`code turns` edited a code file; `denied` and `stopped` are hook decisions by rule. '
-          'An `ask` the user approved leaves no hook trace, so approvals are not counted.')
+    times, turns, rules = copilot_weeks(home, cutoff, probes)
+    if times or turns or rules:
+        rows = turn_and_rule_rows(turns, rules)
+        for kind in sorted({kind for per_hook in times.values() for kind in per_hook}):
+            if max(ms for per_hook in times.values() for ms in per_hook.get(kind, ())) < 5:
+                continue  # no command runs behind this hook type
+            for name, measure in (('calls', len), ('median ms', statistics.median), ('max ms', max)):
+                rows.append((f'hook {kind} {name}', {week: round(measure(per_hook[kind]))
+                                                     for week, per_hook in times.items() if kind in per_hook}))
+        print_weeks(f'\nCopilot, last {days} days, per week', rows,
+                    'A turn runs from your message to the last reply before the next one, waits for your approval included; '
+                    'its model is the one that wrote most of it. `denied` and `stopped` are hook decisions by rule, and '
+                    '`skill` rows count the skills the model loaded. `hook` rows time every command behind a hook type, the harness '
+                    'guards and any other tool\'s hooks together. A hook type that never took 5 ms is left out.')
+    else:
+        print(f'no Copilot sessions in the last {days} days')
+    turns, rules = codex_weeks(home, cutoff, hook, probes)
+    if turns or rules:
+        print_weeks(f'\nCodex, last {days} days, per week', turn_and_rule_rows(turns, rules),
+                    'A turn is a task Codex finished, timed by Codex itself; interrupted turns and subagent sessions are not '
+                    'counted. `skill` rows count the commands that read a skill\'s SKILL.md, which is how Codex loads one. '
+                    'Codex does not record how long a hook took.')
+    else:
+        print(f'no Codex sessions in the last {days} days')
+    if probes:
+        table = [('probe', 'date', 'agent', 'model', 's', 'tools', 'denied', 'stopped', 'skills'), *sorted(probes)]
+        widths = [max(len(str(row[i])) for row in table) for i in range(len(table[0]))]
+        print('\nProbes: turns whose prompt opens with `probe:<name>`, one line per run (docs/probes.md has the prompts)')
+        for row in table:
+            print('  '.join(str(cell).ljust(width) for cell, width in zip(row, widths)).rstrip())
     return 0
 
 

@@ -92,7 +92,7 @@ On Windows, prefix every `bin/harness` command in this README with `py -3`.
 | `bin/harness install` | Render and install the harness for the selected agents. `--dry-run` previews, `--choose` reopens the agent picker, `--agents claude,codex` skips it. |
 | `bin/harness check` | Exit with status 1 on drift, broken config, a failed hook selftest, or literal secrets. |
 | `bin/harness doctor` | Read-only report: outdated Claude Code, Engram, and CodeGraph; Engram MCP and cloud status; Codex hook trust; Copilot hook execution status; leftover files. |
-| `bin/harness stats` | Read-only report from Claude Code transcripts: per week, the tool calls a hook denied and the turns a Stop hook blocked, by rule, and how many code-editing turns closed with a `Risk:` line. `--days N` sets the window (default 28). |
+| `bin/harness stats` | Read-only report from the sessions Claude Code, Copilot, and Codex keep on disk, one section per agent and one column per week: the tool calls a hook denied and the turns a Stop hook blocked, by rule, and the skills the model loaded. Claude Code adds how many code-editing turns closed with a `Risk:` line. Copilot and Codex add turns, seconds per turn, and tool calls per turn for each model, and Copilot adds how long each hook type took. Turns whose prompt opens with `probe:<name>` are listed one line per run ([`docs/probes.md`](docs/probes.md)). `--days N` sets the window (default 28). |
 | `bin/harness render <agent>` | Print the instructions rendered for one agent. `--flow openspec` prints them for the OpenSpec flow. |
 | `bin/harness restore <timestamp>` | Undo an install from its backup folder. |
 | `bin/harness uninstall --agents <list>` | Remove the harness from one or more agents. |
@@ -269,6 +269,7 @@ Uninstalling moves the agent's instructions, skills, and subagents to a backup f
 | Subagents | `core/agents/<name>.toml`: one prompt plus a table per agent |
 | Guards | `core/hooks/` |
 | Rationale for each rule | `docs/methodology.md` |
+| Fixed tasks to compare before and after a change | `docs/probes.md` |
 | Permissions, retired copies | `core/permissions.toml`, `core/retired.txt` |
 
 After editing, run the tests and reinstall:
