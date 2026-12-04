@@ -2003,6 +2003,63 @@ class EngramMcp(unittest.TestCase):
         self.assertNotIn('engram MCP', self.run_harness('doctor'))
 
 
+class HookCost(unittest.TestCase):
+    """`harness doctor --hook-cost` times each link of a Copilot hook and lists what runs before a tool call."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        copilot = self.home / '.copilot'
+        (copilot / 'hooks').mkdir(parents=True)
+        (copilot / 'installed-plugins' / 'memo').mkdir(parents=True)
+        guard = f'{sys.executable} -c pass'
+
+        def save(path, hooks):
+            path.write_text(json.dumps({'version': 1, 'hooks': hooks}), encoding='utf-8')
+
+        save(copilot / 'hooks' / 'agent-harness.json', {
+            'preToolUse': [{'type': 'command', 'matcher': '(?!view$).*', 'bash': guard, 'powershell': guard}],
+            'agentStop': [{'type': 'command', 'bash': 'echo stop-hook'}]})
+        save(copilot / 'hooks' / 'other.json', {'preToolUse': [{'type': 'command', 'bash': 'echo other-tool'}]})
+        save(copilot / 'settings.json', {'preToolUse': [{'type': 'command', 'bash': 'echo from-settings'}]})
+        # A plugin written in Claude Code's format: the matcher wraps a list of commands.
+        save(copilot / 'installed-plugins' / 'memo' / 'hooks.json',
+             {'PreToolUse': [{'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'echo from-plugin'}]}]})
+
+    @unittest.skipIf(os.name == 'nt', 'the fixture hooks are bash commands')
+    def test_times_each_link_and_lists_every_hook_before_a_tool_call(self):
+        result = run('doctor', '--hook-cost', '--home', str(self.home))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        for label in ('bash start', 'interpreter the harness uses', 'python directly', 'guard alone',
+                      'installed hook through the shell'):
+            self.assertRegex(out, rf'(?m)^  {label}.*\s\d+ ms$')
+        listed = out[out.index('before a tool call'):]
+        for source, matcher, command in (('~/.copilot/hooks/agent-harness.json', r'\(\?!view\$\)\.\*', '-c pass'),
+                                         ('~/.copilot/hooks/other.json', 'every tool', 'echo other-tool'),
+                                         ('~/.copilot/settings.json', 'every tool', 'echo from-settings'),
+                                         ('~/.copilot/installed-plugins/memo/hooks.json', 'Bash', 'echo from-plugin')):
+            self.assertRegex(listed, rf'(?m)^  {re.escape(source)}\s+{matcher}\s+.*{re.escape(command)}$')
+        self.assertNotIn('stop-hook', out)
+        self.assertIn('Copilot runs 4 commands before a tool call', out)
+        self.assertNotIn('To drop that', out)  # the same interpreter both ways: nothing to gain
+        self.assertNotIn('harness: installed', out)  # the rest of doctor does not run
+
+    def test_windows_rows_compare_the_profile_and_the_launcher(self):
+        harness = load_harness()
+        rows = harness.hook_cost_rows(self.home, windows=True)
+        labels = [label for label, _, _ in rows]
+        self.assertEqual(labels[:2], ['PowerShell start, no profile', 'PowerShell start, with your profile'])
+        self.assertEqual(rows[0][1], ['powershell', '-NoProfile', '-Command', 'exit'])
+        self.assertEqual(rows[1][1], ['powershell', '-Command', 'exit'])
+        through = next(argv for label, argv, _ in rows if label == 'installed hook through the shell')
+        self.assertEqual(through[:3], ['powershell', '-NoProfile', '-Command'])
+        self.assertEqual(through[3], f'{sys.executable} -c pass')
+
+    def test_a_missing_program_is_reported_not_raised(self):
+        harness = load_harness()
+        self.assertEqual(harness.median_ms(['no-such-program-xyz', '-c', 'exit'], None), None)
+
+
 class Doctor(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())

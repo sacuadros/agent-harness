@@ -349,6 +349,15 @@ For Codex it reads the rollouts under `~/.codex/sessions`:
 
 A turn whose prompt opens with `probe:<name>` is also listed in a `Probes` section, one line per run, with its agent, model, seconds, tool calls, denials, Stop blocks, and skills. [`probes.md`](probes.md) has four fixed prompts to paste by hand, so the same task can be compared before and after a change to the harness, or between agents and models.
 
+`stats` says how long a Copilot hook type took, not where the time went. `bin/harness doctor --hook-cost` answers that on the PC where it runs. It starts each link of one hook five times and prints the median:
+
+- the shell alone: `bash`, or on Windows PowerShell without and with the user's profile;
+- the interpreter the installed hook uses (the `python` key of `~/.agent-harness/config.toml`, else the `py -3` launcher on Windows), next to Python started directly;
+- the guard alone, with a `git status` payload;
+- the installed hook through the shell, the way Copilot runs it.
+
+When the interpreter the hook uses is 50 ms or more slower than Python started directly, it prints the `python` line to set. Then it lists every command registered to run before a tool call, with its file and matcher: the user's hook files, the `hooks` key of `~/.copilot/settings.json`, each installed plugin's `hooks.json`, and the machine policy folder. Each command is a process start of its own, so three commands cost about three times one. The command changes nothing and runs no hook other than the harness guard.
+
 Rules are grouped by the label their reason text opens with: `CodeGraph primero`, `Evidencia`, `Riesgo`, and `Regla global:` plus its first clause. No list of rules is hardcoded, so a hook removed in an earlier commit still shows in the weeks before its removal. The `denied CodeGraph primero` rows only appear in weeks before that hook was removed. On the Mac where this was written, the memory Stop hook blocked about ten turns a week until the commit that removed it.
 
 ### Limits
@@ -357,6 +366,7 @@ Rules are grouped by the label their reason text opens with: `CodeGraph primero`
 - An `ask` that the user approved leaves no hook trace, so the report shows what the guards stopped and not what they asked about.
 - The Copilot and Codex session formats are undocumented too. They were read as Copilot 1.0.x and the Codex rollouts of November 2026 write them, on a Mac. On Windows the Copilot folder is expected under `%USERPROFILE%\.copilot`; that has not been checked.
 - Codex does not record how long a hook took, and Claude Code's turn time is not reported outside probes.
+- `doctor --hook-cost` has only run on a Mac, where a hook costs about 40 ms. It does not read a repository's own hooks (`.github/hooks`, `.github/copilot/settings.json`, `.claude/settings.json`), and it does not know whether Copilot loads the PowerShell profile when it runs a hook, so it shows both timings.
 - A probe is one run by hand. Models vary between runs, so one line is an anecdote; run a probe three times on each side when a difference matters.
 - A count says how often a rule fired, not whether it was right to fire.
 - A code turn without a `Risk:` line is not always a miss: the line closes a code change, and a change can span several turns. Edits made by subagents sit in their own transcripts and are not counted.

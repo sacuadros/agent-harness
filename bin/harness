@@ -1384,6 +1384,91 @@ def untrusted_codex_hooks(home, *, check_approvals=False):
     return findings
 
 
+COPILOT_POLICY = Path('C:/ProgramData/GitHub/Copilot/policy.d' if os.name == 'nt' else '/etc/github-copilot/policy.d')
+HOOK_PAYLOAD = json.dumps({'toolName': 'bash', 'toolArgs': json.dumps({'command': 'git status'}), 'cwd': '.'})
+
+
+def copilot_pretool_hooks(home, windows=os.name == 'nt'):
+    """(source, matcher, command) for every command Copilot runs before a tool call on this PC, whoever registered it:
+    user hook files, the user settings, plugins, and the machine policy folder."""
+    copilot, found = home / '.copilot', []
+    for path in [*sorted((copilot / 'hooks').glob('*.json')), copilot / 'settings.json',
+                 *sorted((copilot / 'installed-plugins').rglob('hooks.json')), *sorted(COPILOT_POLICY.glob('*.json'))]:
+        try:
+            hooks = json.loads(path.read_text(encoding='utf-8')).get('hooks') or {}
+            entries = [entry for event, items in hooks.items() if event.lower() == 'pretooluse' for entry in items]
+            for entry in entries:
+                for hook in entry.get('hooks') or [entry]:  # Claude Code's format nests the commands under the matcher
+                    keys = ('powershell', 'bash') if windows else ('bash', 'powershell')
+                    command = next((str(hook[key]) for key in (*keys, 'command', 'exec') if hook.get(key)), '?')
+                    source = f'~/{path.relative_to(home).as_posix()}' if path.is_relative_to(home) else path.as_posix()
+                    found.append((source, str(entry.get('matcher') or 'every tool'), command))
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return found
+
+
+def hook_cost_rows(home, windows=os.name == 'nt'):
+    """(label, argv, stdin) for each link a Copilot hook pays: the shell, the interpreter, the guard, and all three together."""
+    python = python_for(home)
+    guard = home / '.claude/hooks/harness_guards.py'
+    shell = ['powershell', '-NoProfile', '-Command'] if windows else ['bash', '-c']
+    rows = [('PowerShell start, no profile', [*shell, 'exit'], None),
+            ('PowerShell start, with your profile', ['powershell', '-Command', 'exit'], None)] if windows \
+        else [('bash start', [*shell, 'exit'], None)]
+    rows += [(f'interpreter the harness uses ({" ".join(python)})', [*python, '-c', 'pass'], None),
+             (f'python directly ({sys.executable})', [sys.executable, '-c', 'pass'], None),
+             ('guard alone', [*python, str(guard if guard.is_file() else HOOKS / 'harness_guards.py'), 'bash', '--copilot'],
+              HOOK_PAYLOAD)]
+    try:
+        installed = json.loads((home / '.copilot/hooks/agent-harness.json').read_text(encoding='utf-8'))
+        rows.append(('installed hook through the shell',
+                     [*shell, installed['hooks']['preToolUse'][0]['powershell' if windows else 'bash']], HOOK_PAYLOAD))
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        pass  # Copilot is not installed on this PC
+    return rows
+
+
+def median_ms(argv, stdin, runs=5):
+    """Median wall time of a command in milliseconds; None when it cannot start or hangs."""
+    times = []
+    for _ in range(runs):
+        began = monotonic()
+        try:
+            subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        times.append((monotonic() - began) * 1000)
+    return round(statistics.median(times))
+
+
+def hook_cost(home):
+    """Time each link of a Copilot hook on this PC and list every command that runs before a tool call. Changes nothing."""
+    rows = hook_cost_rows(home)
+    width = max(len(label) for label, _, _ in rows) + 2
+    print('Cost of one Copilot hook on this PC, median of 5 runs. Every hook pays a shell, an interpreter and its own work.')
+    took = []
+    for label, argv, stdin in rows:
+        took.append(median_ms(argv, stdin))
+        print(f'  {label.ljust(width)}' + ('could not run' if took[-1] is None else f'{took[-1]:>6} ms'))
+    took = dict(zip((label.split(' (')[0] for label, _, _ in rows), took))
+    profile, bare = took.get('PowerShell start, with your profile'), took.get('PowerShell start, no profile')
+    if profile is not None and bare is not None:
+        print(f'Your PowerShell profile adds {profile - bare} ms to a hook whenever Copilot loads it.')
+    used, direct = took['interpreter the harness uses'], took['python directly']
+    if used is not None and direct is not None and used - direct >= 50:  # less than that is noise between runs
+        print(f'The interpreter the harness uses takes {used - direct} ms more than python directly. To drop that, set '
+              f'python = "{Path(sys.executable).as_posix()}" in ~/.agent-harness/config.toml and run install.')
+    hooks = copilot_pretool_hooks(home)
+    print(f'\nCopilot runs {len(hooks)} command{"s" * (len(hooks) != 1)} before a tool call on this PC, each in its own shell:')
+    widths = [max((len(row[i]) for row in hooks), default=0) for i in range(2)]
+    for source, matcher, command in hooks:
+        print(f'  {source.ljust(widths[0])}  {matcher.ljust(widths[1])}  {command[:160]}')
+    print('A matcher limits a command to the tools it names; `every tool` runs before all of them. A repository can add its '
+          'own in .github/hooks, .github/copilot/settings.json and .claude/settings.json.')
+    return 0
+
+
 def doctor(home, agent=None):
     """Report leftovers and version drift; never changes anything."""
     if agent == 'codex':
@@ -1877,6 +1962,8 @@ def main(argv=None):
     diagnosing = sub.add_parser('doctor')
     diagnosing.add_argument('--home', type=Path, default=Path.home())
     diagnosing.add_argument('--agent', choices=['codex'])
+    diagnosing.add_argument('--hook-cost', action='store_true',
+                            help='time each link of a Copilot hook on this PC and list what runs before a tool call')
     report = sub.add_parser('stats')
     report.add_argument('--home', type=Path, default=Path.home())
     report.add_argument('--days', type=int, default=28, help='how far back to read (default 28)')
@@ -1919,7 +2006,7 @@ def main(argv=None):
     elif args.command == 'check':
         return check(args.home, args.agent, args.runtime)
     elif args.command == 'doctor':
-        return doctor(args.home, args.agent)
+        return hook_cost(args.home) if args.hook_cost else doctor(args.home, args.agent)
     elif args.command == 'stats':
         return stats(args.home, args.days)
 
