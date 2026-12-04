@@ -504,6 +504,57 @@ class Selection(unittest.TestCase):
         self.assertNotIn('claude', (self.home / '.agent-harness' / 'agents').read_text(encoding='utf-8').split())
 
 
+class Lean(unittest.TestCase):
+    """`instructions = "lean"` in ~/.agent-harness/config.toml installs a short variant; guards, hooks and skills stay."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        for folder in ('.claude', '.codex'):
+            (self.home / folder).mkdir()
+        (self.home / '.agent-harness').mkdir()
+
+    def choose(self, *lines):
+        (self.home / '.agent-harness' / 'config.toml').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+
+    def test_lean_render_is_short_and_keeps_what_no_hook_enforces(self):
+        for agent, marker in (('claude', 'claude-native'), ('codex', 'codex-native'), ('copilot', 'copilot-native')):
+            for flow, skill in (('slices', '`backlog`'), ('openspec', '`openspec-propose`')):
+                text = harness('render', agent, '--flow', flow, '--lean')
+                self.assertLessEqual(len(text), 2800, f'{agent} {flow}')  # the full variant is about 11,400
+                self.assertTrue(text.startswith(f'<!-- {marker}:lean -->'), agent)  # install finds its files by this marker
+                for kept in ('neutral Colombian Spanish', 'wait for the user', 'Conventional Commits', 'AI attribution',
+                             'name the destination, the operation, and the credential', '`Risk: <item> (reason)`',
+                             'Do not bypass or switch off a guard', 'changes no files', 'no test, build, or diff review', skill):
+                    self.assertIn(kept, text, f'{agent} {flow}')
+                self.assertNotIn('{{', text, f'{agent} {flow}')
+
+    def test_install_follows_the_variant_this_pc_chose(self):
+        self.choose('instructions = "lean"')
+        harness('install', '--home', str(self.home))
+        for agent, path in (('claude', '.claude/CLAUDE.md'), ('codex', '.codex/AGENTS.md')):
+            self.assertEqual((self.home / path).read_text(encoding='utf-8'), harness('render', agent, '--lean'))
+        self.assertEqual({d.name for d in (self.home / '.claude' / 'skills').iterdir()}, MANAGED_SKILLS)
+        self.assertTrue((self.home / '.claude' / 'hooks' / 'harness_guards.py').is_file())
+        self.assertEqual(run('check', '--home', str(self.home)).stdout.strip(), 'ok')
+        self.choose('instructions = "full"')
+        self.assertNotEqual(run('check', '--home', str(self.home)).returncode, 0)  # the choice changed, nothing installed yet
+        harness('install', '--home', str(self.home))
+        self.assertEqual((self.home / '.claude' / 'CLAUDE.md').read_text(encoding='utf-8'), harness('render', 'claude'))
+
+    def test_lean_follows_the_flow_too(self):
+        self.choose('instructions = "lean"', 'flow = "openspec"')
+        harness('install', '--home', str(self.home))
+        self.assertEqual((self.home / '.codex' / 'AGENTS.md').read_text(encoding='utf-8'),
+                         harness('render', 'codex', '--flow', 'openspec', '--lean'))
+
+    def test_an_unknown_variant_stops_the_install(self):
+        self.choose('instructions = "tiny"')
+        result = run('install', '--home', str(self.home))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('full, lean', result.stdout + result.stderr)
+        self.assertFalse((self.home / '.claude' / 'CLAUDE.md').exists())
+
+
 class Flow(unittest.TestCase):
     """Each PC picks its planning flow in ~/.agent-harness/config.toml; install follows it."""
 

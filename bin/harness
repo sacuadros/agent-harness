@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render the agent harness from one source and install it into each agent's home.
 
-  harness render <agent> [--flow]     print the rendered instructions for one agent
+  harness render <agent> [--flow] [--lean]  print the rendered instructions for one agent
   harness install [--home] [--dry-run] [--agents a,b | --choose]
                                       write changed files for the agents you pick, backing up what they replace
   harness uninstall --agents a,b [--home] [--dry-run]
@@ -47,6 +47,14 @@ INSTRUCTIONS = REPO / 'core' / 'instructions'
 # core/flows/<flow>.md fills {{planning}} and the name fills {{flow}}.
 FLOWS = {'slices': 'Slice Flow', 'openspec': 'OpenSpec Flow'}
 SLICES_SKILLS = {'backlog'}  # only the slices flow calls it
+# How much is always loaded. Each PC picks one with `instructions = "..."` in ~/.agent-harness/config.toml: `full` is
+# core/instructions, `lean` is core/lean.md, which describes the user and the environment and leaves the method to the model.
+VARIANTS = ('full', 'lean')
+LEAN_PLANNING = {
+    'slices': 'Work that will span several sessions is planned with the `backlog` skill: one approval of the plan, then build '
+              'without waiting.',
+    'openspec': 'Work that will span several sessions is an OpenSpec change: the `openspec-propose` skill, one approval of the '
+                'proposal, then `openspec-apply-change`.'}
 SKILLS = REPO / 'core' / 'skills'
 SUBAGENTS = REPO / 'core' / 'agents'
 HOOKS = REPO / 'core' / 'hooks'
@@ -90,8 +98,11 @@ def sections(agent):
         yield stem.split('-', 1)[1], f.read_text(encoding='utf-8')
 
 
-def render(agent, flow):
+def render(agent, flow, lean=False):
     spec = AGENTS[agent]
+    if lean:
+        body = (REPO / 'core' / 'lean.md').read_text(encoding='utf-8').replace('{{large}}', LEAN_PLANNING[flow])
+        return f'<!-- {spec["marker"]}:lean -->\n{body}<!-- /{spec["marker"]}:lean -->\n'
     planning = (REPO / 'core' / 'flows' / f'{flow}.md').read_text(encoding='utf-8').rstrip('\n')
     blocks = []
     for name, body in sections(agent):
@@ -174,6 +185,14 @@ def flow_of(home):
     if flow not in FLOWS:
         sys.exit(f'flow = {flow!r} in {home / ".agent-harness" / "config.toml"} must be one of: {", ".join(FLOWS)}')
     return flow
+
+
+def lean_of(home):
+    """Whether this PC chose the lean instructions; the full ones when its config does not say."""
+    variant = pc_config(home).get('instructions', 'full')
+    if variant not in VARIANTS:
+        sys.exit(f'instructions = {variant!r} in {home / ".agent-harness" / "config.toml"} must be one of: {", ".join(VARIANTS)}')
+    return variant == 'lean'
 
 
 ENGRAM_CLOUD_KEYS = ('ENGRAM_CLOUD_SERVER', 'ENGRAM_CLOUD_AUTOSYNC')
@@ -720,11 +739,11 @@ def outputs(home, agent=None, agents=None):
     `agent` is the standalone mode: that agent alone, with its own hook copies."""
     standalone = agent == 'codex'
     agents = {agent} if agent else selected(home) if agents is None else agents
-    flow = flow_of(home)
+    flow, lean = flow_of(home), lean_of(home)
     files = {}
     for name, spec in AGENTS.items():
         if name in agents:
-            files[spec['path']] = render(name, flow).encode()
+            files[spec['path']] = render(name, flow, lean).encode()
         for rel, data in skill_files(name, flow).items() if spec['skills'] else ():
             files[f'{spec["skills"]}/{rel}'] = data
     for folder, scripts in HOOK_SCRIPTS.items():
@@ -1985,6 +2004,7 @@ def main(argv=None):
     show = sub.add_parser('render')
     show.add_argument('agent', choices=AGENTS)
     show.add_argument('--flow', choices=FLOWS, default='slices', help='planning flow to render (default slices)')
+    show.add_argument('--lean', action='store_true', help='render the short variant (`instructions = "lean"`)')
     inst = sub.add_parser('install')
     inst.add_argument('--home', type=Path, default=Path.home())
     inst.add_argument('--dry-run', action='store_true')
@@ -2027,7 +2047,7 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', newline='\n')  # Windows: cp1252 and CRLF by default
     if args.command == 'render':
-        sys.stdout.write(render(args.agent, args.flow))
+        sys.stdout.write(render(args.agent, args.flow, args.lean))
     elif args.command == 'install':
         agents = None
         if args.agents is not None:

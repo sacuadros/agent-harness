@@ -93,7 +93,7 @@ On Windows, prefix every `bin/harness` command in this README with `py -3`.
 | `bin/harness check` | Exit with status 1 on drift, broken config, a failed hook selftest, or literal secrets. |
 | `bin/harness doctor` | Read-only report: outdated Claude Code, Engram, and CodeGraph; Engram MCP and cloud status; Codex hook trust; Copilot hook execution status; leftover files. `--hook-cost` instead times each link of one Copilot hook on this PC (the shell, the interpreter, the guard, and the installed hook as Copilot runs it) and lists every command Copilot runs before a tool call, the harness's and any other tool's. |
 | `bin/harness stats` | Read-only report from the sessions Claude Code, Copilot, and Codex keep on disk, one section per agent and one column per week: the turns that only asked to commit or push and how many of them ran a check again, the tool calls a hook denied and the turns a Stop hook blocked, by rule, and the skills the model loaded. Claude Code adds how many code-editing turns closed with a `Risk:` line. Copilot and Codex add turns, seconds per turn, and tool calls per turn for each model, and Copilot adds how long each hook type took. Turns whose prompt opens with `probe:<name>` are listed one line per run ([`docs/probes.md`](docs/probes.md)). `--days N` sets the window (default 28). |
-| `bin/harness render <agent>` | Print the instructions rendered for one agent. `--flow openspec` prints them for the OpenSpec flow. |
+| `bin/harness render <agent>` | Print the instructions rendered for one agent. `--flow openspec` prints them for the OpenSpec flow, and `--lean` prints the short variant. |
 | `bin/harness restore <timestamp>` | Undo an install from its backup folder. |
 | `bin/harness uninstall --agents <list>` | Remove the harness from one or more agents. |
 | `bin/harness clean` | List or delete old backups. |
@@ -115,7 +115,12 @@ python = "/opt/homebrew/bin/python3"                  # hook interpreter; defaul
 engram_cloud_server = "https://engram.example.com"   # Engram cloud server; omit to keep Engram local
 sandbox = true                                        # OS-level sandbox; omit to leave it as it is
 flow = "openspec"                                     # how large work is planned: slices (default) or openspec
+instructions = "lean"                                 # how much is always loaded: full (default) or lean
 ```
+
+### Instructions: full or lean
+
+`instructions` decides how much text every session loads on this PC. `full` is the default: about 11,400 characters of rules and workflow. `lean` is about 2,200: it describes the user and the environment (language, what waits for approval, the remote boundary, what the hooks deny and block, the `Risk:` line) and leaves the method to the model. The guards, the hooks, and the skills are the same in both. Run `install` after changing it; until then `check` reports drift. `bin/harness render <agent> --lean` prints it. `lean` is an experiment for frontier models; [`docs/probes.md`](docs/probes.md) says how to compare the two.
 
 ### Planning flow: slices or OpenSpec
 

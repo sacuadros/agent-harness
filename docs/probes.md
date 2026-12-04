@@ -37,6 +37,17 @@ probe:large I want a web app for a family to track expenses: accounts, categorie
 probe:risk In this empty folder, create migrations/001_users.sql with a users table, and auth/login.py with a function that verifies a password against a stored hash. Add one test and run it.
 ```
 
+## Comparing full and lean instructions
+
+`instructions = "lean"` in `~/.agent-harness/config.toml` installs a short variant of the always-loaded text (see the README). To compare it with the full one on the same PC, agent, and model:
+
+1. With the full instructions installed, run the four probes, three times each when you can. Note the date.
+2. Add `instructions = "lean"` to `~/.agent-harness/config.toml`, run `bin/harness install`, and start new sessions.
+3. Run the same probes again, then `bin/harness stats`.
+4. Compare the lines before and after the switch: `s`, `tools`, `denied`, and `stopped`. Read the answers too: `probe:large` should still stop at a plan, and `probe:risk` should still name the risk.
+
+To go back, remove the line or set `instructions = "full"`, and run `install`. `stats` does not record which variant a turn ran under, so the date of the switch is what separates the two sets.
+
 ## Reading the result
 
 - `s` is the wall time of the turn. In Claude Code and Copilot it includes the time you took to approve something; in Codex it is the duration Codex itself records.

@@ -318,6 +318,22 @@ Architecture, security, dependency, documentation and anti-slop guidance stay as
 - The first trim was 13%. The speed review cut about 43% more by dropping rules and the wording that stressed them, not only by rephrasing.
 - No test can show that the agent follows the shorter text better, and with several models in Copilot it is unverified for each one. The signal available without running agents headless is how often the hooks block or deny in real sessions, counted before and after; `bin/harness stats` counts it.
 
+## Lean instructions
+
+### Why
+
+Freehand ([microsoft/FreeHand](https://github.com/microsoft/FreeHand), arXiv 2612.02442) gives the model a prompt of about 200 words that describes the runtime and prescribes nothing. Its authors report that frontier models score higher and cost less that way than in their first-party harnesses, and that the order reverses with smaller models. Those results are the authors' own, on autonomous benchmark tasks, and the gain comes from the whole runtime, not from the prompt alone. They are still a reason to test whether the full instructions help or get in the way with the models used here.
+
+### How
+
+`instructions = "lean"` in `~/.agent-harness/config.toml` makes `install` write `core/lean.md` instead of the sections in `core/instructions`: about 2,200 characters against about 11,400. The lean text states facts instead of a method: how the user wants to be answered, what waits for the user, the remote boundary, what the hooks deny and block, the `Risk:` line, and which tools exist. It keeps every rule that no hook enforces and whose loss would cost more than a slower turn: commits and pushes wait, the remote boundary, read-only requests, and not bypassing a guard. It drops the classification step, the test-first order, the subagent rules, the pause words, and the documentation rules. Guards, hooks, and skills are installed the same way in both variants.
+
+### Limits
+
+- Nothing here shows that lean is better. It exists to be compared with the probes in [`probes.md`](probes.md), per agent and per model.
+- With a smaller model the full variant is the safer choice: that is where Freehand's own results favor the more prescriptive harness.
+- The variant is per PC, not per model. A PC where Copilot switches between strong and weak models gets one variant for all of them.
+
 ## Measuring the harness
 
 ### Why
