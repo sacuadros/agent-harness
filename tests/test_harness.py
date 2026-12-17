@@ -61,6 +61,10 @@ def renders():
             for agent in ('claude', 'codex', 'copilot') for flow in FLOWS]
 
 
+# Every Codex config the harness writes ends with this unless the user set the key (Codex 0.176.0+ lists skills by name only).
+SKILL_LIST = '\n[features]\nomit_skill_descriptions = false\n'
+
+
 class SliceFlowPacing(unittest.TestCase):
     """Every agent builds on its own after one plan approval, in either flow; commits wait for the user."""
 
@@ -2511,7 +2515,7 @@ class Secrets(unittest.TestCase):
         config = self.codex_config(before)
         self.opt_in_to_sandbox()
         harness('install', '--home', str(self.home))
-        self.assertEqual(config.read_text(encoding='utf-8'), before)
+        self.assertEqual(config.read_text(encoding='utf-8'), before + SKILL_LIST)
 
     def test_codex_legacy_sandbox_mode_gets_no_profile(self):
         before = 'model = "x"\nsandbox_mode = "workspace-write"\n'
@@ -2552,7 +2556,7 @@ class Secrets(unittest.TestCase):
                   '[shell_environment_policy.filters]\nengram_cloud_token = "exclude"\n')
         config = self.codex_config(before)
         harness('install', '--home', str(self.home))
-        self.assertEqual(config.read_text(encoding='utf-8'), before)
+        self.assertEqual(config.read_text(encoding='utf-8'), before + SKILL_LIST)
 
     def test_codex_name_in_both_legacy_arrays_stays_excluded(self):
         # Legacy Codex withholds a name listed in both arrays; filters must keep it out too.
@@ -2655,7 +2659,7 @@ class Secrets(unittest.TestCase):
                           'ENGRAM_CLOUD_TOKEN = "s3cr3t"\n\n[agents]\nenabled = true\n', encoding='utf-8', newline='\n')
         harness('install', '--home', str(self.home))
         self.assertEqual(config.read_text(encoding='utf-8'),
-                         '[mcp_servers.engram.env]\nOTHER = "1"\n\n[agents]\nenabled = true\n')
+                         '[mcp_servers.engram.env]\nOTHER = "1"\n\n[agents]\nenabled = true\n' + SKILL_LIST)
 
 
 class Plugins(unittest.TestCase):
@@ -2673,7 +2677,7 @@ class Plugins(unittest.TestCase):
         config.write_text(before, encoding='utf-8', newline='\n')
         harness('install', '--home', str(self.home))
         self.assertEqual(json.loads(settings.read_text(encoding='utf-8'))['enabledPlugins'], plugins)
-        self.assertEqual(config.read_text(encoding='utf-8'), before)
+        self.assertEqual(config.read_text(encoding='utf-8'), before + SKILL_LIST)
 
     def test_systematic_debugging_is_a_harness_skill(self):
         harness('install', '--home', str(self.home))
@@ -2686,7 +2690,7 @@ class Plugins(unittest.TestCase):
         config.parent.mkdir(parents=True)
         config.write_text('model = "x"\n', encoding='utf-8', newline='\n')
         harness('install', '--home', str(self.home))
-        self.assertEqual(config.read_text(encoding='utf-8'), 'model = "x"\n')
+        self.assertEqual(config.read_text(encoding='utf-8'), 'model = "x"\n' + SKILL_LIST)
 
 
 class Check(unittest.TestCase):

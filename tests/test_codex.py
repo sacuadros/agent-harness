@@ -97,6 +97,21 @@ class CodexOnly(unittest.TestCase):
                 config.write_text(output, encoding='utf-8')
                 self.assertEqual(configure(self.home).decode(), output)
 
+    def test_keeps_skill_descriptions_in_the_list_codex_shows_the_model(self):
+        configure = runpy.run_path(str(HARNESS))['codex_config']
+        self.assertIs(tomllib.loads(configure(self.home).decode())['features']['omit_skill_descriptions'], False)
+        config = self.home / '.codex/config.toml'
+        config.parent.mkdir()
+        config.write_text('[features]\nmulti_agent = true\n\n[projects."/repo"]\ntrust_level = "trusted"\n', encoding='utf-8')
+        output = configure(self.home).decode()
+        self.assertEqual(tomllib.loads(output)['features'], {'omit_skill_descriptions': False, 'multi_agent': True})
+        config.write_text(output, encoding='utf-8')
+        self.assertEqual(configure(self.home).decode(), output)
+        for mine in ('[features]\nomit_skill_descriptions = true\n', 'features.multi_agent = true\n'):
+            with self.subTest(mine=mine):  # the user's own choice, and a layout this cannot edit, stay
+                config.write_text(mine, encoding='utf-8')
+                self.assertEqual(configure(self.home).decode(), mine)
+
     def test_registers_missing_local_mcp_servers_and_preserves_user_entries(self):
         configure = runpy.run_path(str(HARNESS))['codex_config']
         binaries = {'engram': 'C:/tools/engram.exe', 'codegraph': 'C:/tools/codegraph.exe'}
@@ -117,7 +132,8 @@ class CodexOnly(unittest.TestCase):
         self.assertEqual(preserved['mcp_servers'], tomllib.loads(mine)['mcp_servers'])
         config.write_text('model = "mine"\n', encoding='utf-8')
         with mock.patch('shutil.which', return_value=None):
-            self.assertEqual(configure(self.home, register=True).decode(), 'model = "mine"\n')
+            self.assertEqual(configure(self.home, register=True).decode(),
+                             'model = "mine"\n\n[features]\nomit_skill_descriptions = false\n')
 
     def test_runtime_hook_assessment_uses_effective_metadata(self):
         assess = runpy.run_path(str(HARNESS))['codex_hook_findings']

@@ -453,6 +453,13 @@ def codex_config(home, register=False):
             text = candidate
         except (ValueError, AttributeError):
             pass  # an inline or dotted profile this cannot edit stays as the user wrote it
+    features = tomllib.loads(text).get('features', {})
+    if isinstance(features, dict) and 'omit_skill_descriptions' not in features:
+        # Codex 0.176.0+ lists skills by name only, and the harness skills load on their descriptions.
+        try:
+            text = table_value(text, ('features',), 'omit_skill_descriptions', False)
+        except ValueError:
+            pass  # a dotted or inline `features` this cannot edit stays as the user wrote it
     cloud = engram_cloud_env(home)
     if tomllib.loads(text).get('mcp_servers', {}).get('engram', {}).get('command'):
         for key in ENGRAM_CLOUD_KEYS:
