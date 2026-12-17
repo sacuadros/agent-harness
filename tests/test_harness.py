@@ -2348,12 +2348,14 @@ class Doctor(unittest.TestCase):
         command.parent.mkdir(parents=True)
         command.write_text('# review\n', encoding='utf-8', newline='\n')
         (self.home / '.claude' / 'settings.json').write_text(json.dumps({'skillOverrides': {
-            'present': 'off', 'ghost': 'off', 'init': 'user-invocable-only', 'tool:tool-review': 'off'}}), encoding='utf-8', newline='\n')
+            'present': 'off', 'ghost': 'off', 'init': 'user-invocable-only', 'steward': 'name-only',
+            'tool:tool-review': 'off'}}), encoding='utf-8', newline='\n')
         out = self.doctor()
         self.assertIn('orphan skill override: ghost', out)
         self.assertNotIn('present', out)
         self.assertNotIn('tool-review', out)
         self.assertNotIn(': init', out)
+        self.assertNotIn(': steward', out)
 
     def test_duplicate_path_entries(self):
         out = self.doctor(PATH=os.pathsep.join(['/a', '/usr/bin', '/a', '/bin']))

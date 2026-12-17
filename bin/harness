@@ -1160,9 +1160,13 @@ def check(home, agent=None, runtime=False):
     return 1 if problems else 0
 
 
-# Claude Code's own skills; overrides for them are never orphans. New built-ins need adding here.
+# Claude Code's own skills; overrides for them are never orphans. New built-ins need adding here
+# (last read from the docs' bundled skills and a session's skill list, 2026-12).
 BUILTIN_SKILLS = {'init', 'review', 'security-review', 'simplify', 'loop', 'schedule', 'claude-api',
-                  'update-config', 'keybindings-help', 'fewer-permission-prompts'}
+                  'update-config', 'keybindings-help', 'fewer-permission-prompts',
+                  'code-review', 'doctor', 'checkup', 'batch', 'debug', 'run', 'verify', 'run-skill-generator',
+                  'workflow-authoring', 'ship', 'ship-local', 'steward', 'claude-approvals', 'eval-builder',
+                  'plugin-authoring', 'dataviz'}
 
 
 def installed_skill_names(home):
