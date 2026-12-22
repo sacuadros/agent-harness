@@ -189,8 +189,8 @@ class SliceFlowPacing(unittest.TestCase):
 
     def test_rendered_instructions_stay_under_the_size_budget(self):
         for agent, text in renders():
-            # About 20,300 before the speed review cut the protocol; the largest render is now about 11,800.
-            self.assertLessEqual(len(text), 11900, agent)
+            # About 20,300 before the speed review cut the protocol; the largest render is now about 11,960.
+            self.assertLessEqual(len(text), 12000, agent)
 
     def test_codegraph_lifecycle_is_left_to_the_guard(self):
         # The guard denies uninit/install/uninstall/upgrade and asks before `codegraph index`; its selftest covers both.
@@ -202,9 +202,19 @@ class SliceFlowPacing(unittest.TestCase):
         skills = REPO / 'core' / 'skills'
         for name in ('work-unit-commits', 'pr-description'):
             text = (skills / name / 'SKILL.md').read_text(encoding='utf-8')
-            self.assertIn('has not seen this session', text, name)
+            self.assertIn('None of them has seen this session', text, name)
             self.assertIn('`unslop`', text, name)
+            # Formal register, and each change stated so a reader can check it against the diff.
+            for rule in ('Write as a senior engineer to the engineers', 'No first person', 'what it did before, what it does now',
+                         'State only what the diff contains', 'Its "Adding soul" section does not apply here'):
+                self.assertIn(rule, text, name)
         self.assertIn('## Commit message', (skills / 'work-unit-commits' / 'SKILL.md').read_text(encoding='utf-8'))
+        pr = (skills / 'pr-description' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('**Changes.** One list item per change in behavior', pr)
+        self.assertNotIn('Human review', pr)  # the author does not rule on who reviews; agents added the line to every PR
+        self.assertIn('Do not say who must review the change', pr)
+        for agent, text in renders():
+            self.assertIn('Commit and PR text is formal, senior engineer to engineers, and states exactly what changed', text, agent)
 
     def test_skills_do_not_wait_or_commit_on_their_own(self):
         skills = REPO / 'core' / 'skills'

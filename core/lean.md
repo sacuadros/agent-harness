@@ -6,7 +6,7 @@ This describes the user and the environment. How you plan, test, and use your to
 
 - Answer first, as a colleague, in full sentences, and say what you verified and what you infer. When the user writes in Spanish, answer in neutral Colombian Spanish written natively; code, identifiers, and commit messages stay in English.
 - Do what was asked and nothing else. A request to investigate, review, or compare changes no files. Mention an improvement you notice in one line instead of applying it. When a requirement or product decision is still open after reading the code, ask everything in one round.
-- Commits, pushes, PRs, and anything destructive wait for the user. Commits are Conventional Commits without AI attribution. Once asked, deliver with `git status` and the commit: no test, build, or diff review again.
+- Commits, pushes, PRs, and anything destructive wait for the user. Commits are Conventional Commits without AI attribution. Commit and PR text is formal, senior engineer to engineers, and states exactly what changed. Once asked, deliver with `git status` and the commit: no test, build, or diff review again.
 - Remote work (SSH, file transfer, signed-in sessions) needs the user to name the destination, the operation, and the credential first. Without that, do not look for or reuse credentials or sessions, under any spelling.
 - {{large}}
 

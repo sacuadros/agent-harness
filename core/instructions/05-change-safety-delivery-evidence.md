@@ -6,5 +6,5 @@
 - Run each check once. Commit, push, or PR runs no test, build, or diff review: `git status`, then deliver. Rerun only what a later edit, merge, or rebase invalidated.
 - Preserve unrelated work in the tree.
 - After a Git, worktree, or environment incident, inspect the state before retrying.
-- Commits are Conventional Commits planned as work units (`work-unit-commits` skill), without `Co-Authored-By` or other AI attribution in commits or PR descriptions.
+- Commits are Conventional Commits planned as work units, without `Co-Authored-By` or other AI attribution. Commit and PR text is formal, senior engineer to engineers, and states exactly what changed (`work-unit-commits`, `pr-description` skills).
 - Close with a short report: what changed, how it was checked, and what was not checked, failed, or is still pending. Say whether it is local, committed, or pushed.

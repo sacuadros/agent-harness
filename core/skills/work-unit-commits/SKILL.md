@@ -1,6 +1,6 @@
 ---
 name: work-unit-commits
-description: "Plan commits as reviewable work units. Trigger: implementation, commit splitting, chained PRs, or keeping tests and docs with code."
+description: "Plan commits as reviewable work units and write their messages. Trigger: implementation, writing a commit message, commit splitting, chained PRs, or keeping tests and docs with code."
 license: Apache-2.0
 metadata:
   author: gentleman-programming
@@ -36,13 +36,18 @@ Use it for:
 
 Committing runs no test, build, or diff review: the change was verified before the commit was proposed. Run `git status` once to pick the files, then commit. Rerun a check only when an edit, merge, or rebase came after it.
 
-Write for a teammate who has not seen this session and reads the commit months later in `git log`.
+Write as a senior engineer to the engineers who review the change or read it months later in `git log`. None of them has seen this session.
 
+- **Register.** Formal, technical prose in complete sentences. No first person ("I added"), no "This commit", no colloquialisms, humor, emoji, or exclamation marks, and no vague verb (update, improve, tweak, handle) in place of what the change does.
 - **Subject.** A Conventional Commit in the imperative, under 72 characters, that names the change in behavior: `fix(auth): reject expired refresh tokens`, not `fix: update auth files`.
-- **Body.** Skip it only when the subject says everything. Otherwise write short paragraphs of full sentences, wrapped at 72 columns: the problem or request behind the change, what the change does about it, and what the reader needs that the diff does not show, such as a limit, a changed default, or a follow-up.
-- **Plain words.** No harness vocabulary (slice, assurance, evidence, Risk line), no references to the conversation ("as discussed", "per the user"), and no file-by-file list the diff already shows.
+- **Body.** Omit it only when the subject states the entire change, such as a version bump or a typo. Otherwise write short paragraphs wrapped at 72 columns, in this order:
+  1. The problem or request, with the observable symptom or its cause.
+  2. Every change in behavior the commit makes: the component, command, or function, what it did before, what it does now, and the exact values involved (defaults, limits, flags, error messages). Use one list item per change when there are several.
+  3. What the diff does not show: a compatibility limit, a required follow-up, and what was not verified.
+- **Exact.** State only what the diff contains, so that a reader can check each sentence against it and can tell what the commit does without opening it. Describe behavior, not edits: no file-by-file list the diff already shows. Give the measured number for any claim about performance, size, or time.
+- **Plain words.** No harness vocabulary (slice, assurance, evidence, Risk line) and no references to the conversation ("as discussed", "per the user").
 - **Language.** Use the language of the repository's history, or English when it has none.
-- Apply `unslop` to the message before committing.
+- Apply `unslop` to remove AI patterns only. Its "Adding soul" section does not apply here: no opinions and no first person.
 
 ```text
 fix(guards): read only the commit's own -m as its subject
