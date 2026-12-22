@@ -17,7 +17,7 @@ claude plugin eval . --scaffold --allow-tools Bash Write Edit --no-publish -j 6
 - `--case 'commit-*'` runs only the cases whose name matches. `--runs 1` runs each side once instead of three times.
 - `--keep-temp` keeps each run's transcript. The report shows which graders failed, but not the answer they read; the transcript does.
 
-A full run is 78 agent runs: 13 cases, 3 runs per side. On 2026-12-22 the first ten cases took under 3 minutes at `-j 6` and reported 5.74 USD of usage.
+A full run is 78 agent runs: 13 cases, 3 runs per side. On 2026-12-22 it took 3 minutes 28 seconds at `-j 6` and reported 8.47 USD of usage.
 
 ## Reading the result
 
