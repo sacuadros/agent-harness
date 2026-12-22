@@ -12,12 +12,12 @@ The command needs the `claude` CLI signed in (`claude auth login`, once, in a te
 claude plugin eval . --scaffold --allow-tools Bash Write Edit --no-publish -j 6
 ```
 
-- `--scaffold` lets the four `debug-*` cases create their files with `scaffold.sh`. `--allow-tools` lets them run and edit those files. Every other case removes those tools again with `disallowed_tools`.
+- `--scaffold` lets the five `debug-*` cases create their files with `scaffold.sh`. `--allow-tools` lets them run and edit those files. Every other case removes those tools again with `disallowed_tools`.
 - `--no-publish` keeps the report on this machine. It is written to `evals/results/<timestamp>/report.html`, which git ignores.
 - `--case 'commit-*'` runs only the cases whose name matches. `--runs 1` runs each side once instead of three times.
 - `--keep-temp` keeps each run's transcript. The report shows which graders failed, but not the answer they read; the transcript does.
 
-A full run is 72 agent runs: 12 cases, 3 runs per side. On 2026-12-22 the first ten cases took under 3 minutes at `-j 6` and reported 5.74 USD of usage.
+A full run is 78 agent runs: 13 cases, 3 runs per side. On 2026-12-22 the first ten cases took under 3 minutes at `-j 6` and reported 5.74 USD of usage.
 
 ## Reading the result
 
