@@ -148,6 +148,8 @@ flowchart LR
 
 A test checks that each caller still names its target and that the target exists.
 
+The handoff is not the only way in for `systematic-debugging`. The skill also loads from its own description at the first report of a failure, before any fix. Its earlier description said only when to use it, and in the eval suite the skill loaded in 0 of 6 runs. With a description that states what the skill does, it loaded in 9 of 9 runs where a failure was reported and in 0 of 6 where nothing failed (`evals/`, 2026-12-22, Claude Code only). The `pair` handoff stays as the backstop for a fix that did not work.
+
 ## Evidence gate
 
 ### Why
