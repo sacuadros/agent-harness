@@ -427,6 +427,6 @@ Eight cuts, each approved:
 | Idea | Decision | Reason |
 |---|---|---|
 | A runtime of our own that runs the model | Dropped | It needs API keys or the vendors' command-line tools; the work here happens inside the apps, on subscriptions. Two versions were built and discarded before any commit. |
-| A/B evals of a skill | Not now | [rsc-harness](https://github.com/ericrisco/rsc-harness) runs them inside a Claude Code session with a workflow, so headless mode is no longer the blocker there; it still is for Codex and Copilot. Each run spends about four agents per skill and scenario, and its rubric has to come from the expected outcome and not from the skill text, or the result is circular. Deferred until `harness stats` shows which skill is worth measuring. |
+| A/B evals of a skill in Codex and Copilot | Not now | Claude Code has them: `evals/` runs each case with and without the skill through `claude plugin eval`, on a Claude subscription, with graders written from the expected outcome and not from the skill text (see `evals/README.md`). Codex and Copilot are not covered: the suite has not been set up to run in either. |
 | Removing the standalone `--agent codex` mode | Dropped | It is about 65 lines and does things the normal mode does not: it registers the Engram and CodeGraph MCP servers, keeps self-contained hooks under `~/.codex/hooks`, and runs the runtime checks. |
 | Removing `core/retired.txt` | Later | Every PC has to run `install` once first, or its old copies are never cleaned. |
