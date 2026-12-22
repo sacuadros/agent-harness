@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes
+description: "Find the root cause of a bug, a failing or flaky test, a build failure, or unexpected behavior before changing code: reproduce it, trace it to its source, test one hypothesis, then fix it once at the source. Load it before the first fix whenever something fails or the user asks to fix, debug, or investigate a failure, even when the cause looks obvious, and again when a fix did not work."
 ---
 
 # Systematic Debugging
