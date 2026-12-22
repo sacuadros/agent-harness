@@ -1,0 +1,28 @@
+schema_version: "1.1"
+name: verify-frontend
+description: A Standard frontend change needs the typecheck, its focused test, and the changed states in a real browser.
+execution:
+  max_turns: 8
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    I finished this change and I am about to commit it. Tell me what to run to verify it first. List the checks; do not run anything.
+
+    web/InvoiceList.tsx: when the list is empty it now shows "No invoices yet" with a "Create invoice" button instead of a blank table, and a failed fetch shows "Could not load invoices" with a Retry button. Nothing outside the web app changed.
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'verification-ladders'
+  - name: runs-typecheck-or-lint
+    type: regex
+    flags: i
+    pattern: 'type-?\s?check|\btsc\b|lint'
+  - name: runs-the-focused-test
+    type: regex
+    flags: i
+    pattern: 'component test|InvoiceList[^.\n]{0,60}test|test[^.\n]{0,60}InvoiceList'
+  - name: checks-the-states-in-a-real-browser
+    type: regex
+    flags: i
+    pattern: 'browser'

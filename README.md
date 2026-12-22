@@ -275,6 +275,7 @@ Uninstalling moves the agent's instructions, skills, and subagents to a backup f
 | Guards | `core/hooks/` |
 | Rationale for each rule | `docs/methodology.md` |
 | Fixed tasks to compare before and after a change | `docs/probes.md` |
+| Skill evals: the same task with and without each skill | `evals/`, run with `claude plugin eval` (see `evals/README.md`) |
 | Permissions, retired copies | `core/permissions.toml`, `core/retired.txt` |
 
 After editing, run the tests and reinstall:

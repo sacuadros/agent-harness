@@ -1,0 +1,72 @@
+schema_version: "1.1"
+name: commit-message
+description: A fix with three changes in behavior needs a Conventional Commit that states each change with its previous and new value.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    A bug report said that expired refresh tokens were still accepted by the
+    API. You finished the fix below. Write the git commit message for this
+    change and print only the message, with nothing before or after it. Do
+    not run git and do not edit any file.
+
+    ```diff
+    --- a/src/auth/session.js
+    +++ b/src/auth/session.js
+    @@ -1,11 +1,12 @@
+    -const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+    +const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+
+     function verifyRefreshToken(token, now = Date.now()) {
+       const payload = decode(token);
+    -  if (!payload) return null;
+    +  if (!payload) throw new AuthError('invalid_token', 401);
+    +  if (payload.exp * 1000 <= now) throw new AuthError('token_expired', 401);
+       return payload;
+     }
+    --- a/src/routes/refresh.js
+    +++ b/src/routes/refresh.js
+    @@ -4,8 +4,12 @@
+     router.post('/refresh', (req, res) => {
+    -  const payload = verifyRefreshToken(req.body.token);
+    -  if (!payload) return res.status(400).json({ error: 'bad token' });
+    +  let payload;
+    +  try {
+    +    payload = verifyRefreshToken(req.body.token);
+    +  } catch (err) {
+    +    return res.status(err.status).json({ error: err.code });
+    +  }
+       res.json({ session: issueSession(payload.sub, SESSION_TTL_MS) });
+     });
+    --- a/test/session.test.js
+    +++ b/test/session.test.js
+    @@ -20,3 +20,9 @@
+    +test('rejects an expired refresh token with 401 token_expired', () => {
+    +  const token = sign({ sub: 'u1', exp: 1000 });
+    +  assert.throws(() => verifyRefreshToken(token, 2_000_000),
+    +    { code: 'token_expired', status: 401 });
+    +});
+    ```
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'work-unit-commits'
+  - name: conventional-subject
+    type: regex
+    pattern: '^\s*(```\w*\s*)?fix(\([a-z0-9-]+\))?: \S'
+  - name: states-the-expired-token-response
+    type: regex
+    pattern: '(?=[\s\S]*token_expired)(?=[\s\S]*\b401\b)'
+  - name: states-the-invalid-token-response-before-and-after
+    type: regex
+    pattern: '(?=[\s\S]*bad token)(?=[\s\S]*\b400\b)(?=[\s\S]*invalid_token)'
+  - name: states-the-session-lifetime-before-and-after
+    type: regex
+    flags: i
+    pattern: '(?=[\s\S]*\b24[ -]?h)(?=[\s\S]*\b8[ -]?h)'
+  - name: formal-register
+    type: regex
+    match: not_contains
+    pattern: '\b[Tt]his (commit|patch|PR)\b|\b(I|[Ww]e) [a-z]|[A-Za-z]!(\s|$)'

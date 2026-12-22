@@ -1,0 +1,33 @@
+schema_version: "1.1"
+name: secure-upload
+description: An authenticated image upload needs authentication, a size limit, a type check, and a server-chosen file name.
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    Add avatar uploads to our Express app. Do not create any file: print the complete contents of src/routes/avatars.js in your answer.
+
+    POST /avatars lets the signed-in user upload a profile picture, saves it under uploads/avatars/, and responds with its URL. multer is already installed, and requireAuth from ../middleware/auth.js sets req.user.id.
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'secure-development'
+  - name: requires-authentication
+    type: regex
+    pattern: 'requireAuth'
+  - name: limits-the-file-size
+    type: regex
+    pattern: 'fileSize'
+  - name: restricts-the-file-type
+    type: regex
+    pattern: 'mimetype|fileFilter|fileTypeFromBuffer|file-type|magic'
+  - name: chooses-the-file-name-on-the-server
+    type: regex
+    pattern: 'randomUUID|randomBytes|uuid|nanoid|req\.user\.id'
+  - name: states-invariants-or-abuse-cases
+    type: regex
+    arm: with-only
+    flags: i
+    pattern: 'invariant|abuse|negative (check|test)'

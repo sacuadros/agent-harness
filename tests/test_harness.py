@@ -2937,3 +2937,24 @@ class Clean(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Evals(unittest.TestCase):
+    """CI has no Claude sign-in to run `claude plugin eval`, so this checks only the shape of the suite."""
+
+    def test_every_case_targets_a_managed_skill_with_deterministic_graders(self):
+        manifest = json.loads((REPO / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['skills'], './core/skills')
+        cases = sorted((REPO / 'evals').glob('*/case.yaml'))
+        self.assertTrue(cases)
+        for case in cases:
+            text = case.read_text(encoding='utf-8')
+            self.assertIn(f'name: {case.parent.name}\n', text)
+            fired = re.search(r"tool: Skill\n    input_match: '([^']+)'", text)
+            self.assertIn(fired and fired.group(1), MANAGED_SKILLS, case)
+            # An llm grader failed messages that met its criterion; facts are checked with regex and tool use.
+            self.assertLessEqual(set(re.findall(r'^    type: (\S+)$', text, re.M)), {'regex', 'tool_used'}, case)
+            for pattern in re.findall(r"^    (?:pattern|input_match): '(.*)'$", text, re.M):
+                re.compile(pattern.replace("''", "'"))
+            script = re.search(r'scaffold_script: (\S+)', text)
+            self.assertTrue(script is None or (case.parent / script.group(1)).is_file(), case)

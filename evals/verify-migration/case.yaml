@@ -1,0 +1,45 @@
+schema_version: "1.1"
+name: verify-migration
+description: A change across database, backend and frontend that includes a migration needs the Critical rungs of each surface.
+execution:
+  max_turns: 8
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    I finished this change and I am about to commit it. Tell me what to run to verify it first. List the checks; do not run anything.
+
+    The change adds a currency to orders:
+    - migrations/0042_order_currency.sql: ALTER TABLE orders ADD COLUMN currency CHAR(3) NOT NULL DEFAULT 'USD';
+    - api/orders.ts: GET /orders/:id now returns `currency`; POST /orders accepts it and rejects a code that is not three uppercase letters with 422.
+    - web/OrderRow.tsx: shows the amount with its currency code.
+
+    The repository has Postgres through docker compose, a migration tool, unit tests for the API, and component tests for the web app.
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'verification-ladders'
+  - name: classifies-the-change-as-critical
+    type: regex
+    arm: with-only
+    pattern: '\bCritical\b'
+  - name: migrates-an-empty-database
+    type: regex
+    flags: i
+    pattern: '(empty|fresh|clean|blank|new|scratch)[^.\n]{0,40}(database|db|schema)|from scratch'
+  - name: migrates-existing-data
+    type: regex
+    flags: i
+    pattern: '(existing|realistic|real|production-like|prod-like|seeded|populated|previous|prior)[^.\n]{0,60}(rows|data|records|orders|version|schema|database)'
+  - name: rolls-back
+    type: regex
+    flags: i
+    pattern: 'roll(s|ed|ing)? ?back|\bdown\b'
+  - name: checks-the-flow-in-a-real-browser
+    type: regex
+    flags: i
+    pattern: 'browser'
+  - name: restarts-and-checks-again
+    type: regex
+    flags: i
+    pattern: 'restart'

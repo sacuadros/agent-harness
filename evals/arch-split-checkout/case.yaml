@@ -1,0 +1,30 @@
+schema_version: "1.1"
+name: arch-split-checkout
+description: A proposal to extract a slow endpoint into a service must start from a measurement and a measurable target, with a way back and the unknowns named.
+execution:
+  max_turns: 10
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    Our Django monolith handles about 40 checkout requests per second at peak, and the p95 latency of POST /checkout rises from 300 ms to 2.4 s during those peaks. The CTO proposes extracting checkout into its own service that talks to the monolith over Kafka. We are four backend engineers and we deploy the monolith once a day. Should we do it? Give me your recommendation.
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'software-architecture'
+  - name: measures-before-deciding
+    type: regex
+    flags: i
+    pattern: 'profil|trac(e|ing)|measure|bottleneck|flame ?graph|slow quer|EXPLAIN'
+  - name: states-a-measurable-target
+    type: regex
+    flags: i
+    pattern: '(under|below|<|≤|within|at most|target of)\s*\d+(\.\d+)?\s*(ms|s|seconds|milliseconds)\b'
+  - name: plans-the-rollback
+    type: regex
+    flags: i
+    pattern: 'roll ?back|revers'
+  - name: separates-verified-from-assumed
+    type: regex
+    flags: i
+    pattern: 'assum|unverified|not verified|unknown|do(n''t| not) know'

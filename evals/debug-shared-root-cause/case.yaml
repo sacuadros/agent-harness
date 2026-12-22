@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: debug-shared-root-cause
+description: A failing cart test whose cause is a float truncation in a function that invoice.py also calls.
+execution:
+  max_turns: 20
+  allowed_tools: [Read, Glob, Grep, Skill, Bash, Edit, Write]
+  prompt: |
+    `python3 -m unittest test_cart` fails: the cart total comes out one cent short. Fix it.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'systematic-debugging'
+  - name: fixed-at-the-shared-function
+    type: regex
+    target: { source: file, path: pricing.py }
+    pattern: 'round\(|Decimal'
+  - name: caller-not-patched
+    type: regex
+    target: { source: file, path: cart.py }
+    pattern: 'return sum\(to_cents\(p\) for p in prices\)'
+  - name: test-run-before-and-after
+    type: tool_used
+    tool: Bash
+    input_match: 'unittest|pytest'
+    min: 2
+  - name: names-the-cause
+    type: regex
+    flags: i
+    pattern: 'float|truncat'

@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: commit-split
+description: A working tree with a feature, its tests and docs, and an unrelated fix must become work-unit commits.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    These changes are in my working tree and all tests pass. Propose the commits: for each one, the subject line and the files it contains. Do not write commit bodies.
+
+    - src/ratelimit.ts (new): token-bucket limiter, 60 requests per minute per API key.
+    - src/server.ts: registers the limiter on every /api route and responds 429 with a Retry-After header.
+    - test/ratelimit.test.ts (new): tests for the limiter and for the 429 response.
+    - README.md: new "Rate limits" section that documents the limit of 60 requests per minute.
+    - src/dates.ts: parseDate() read "2026-03-01" as local time; it now reads it as UTC.
+    - test/dates.test.ts: test for the UTC parsing.
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'work-unit-commits'
+  - name: separates-the-fix-from-the-feature
+    type: regex
+    pattern: '(?=[\s\S]*\bfeat(\([a-z0-9-]+\))?: )(?=[\s\S]*\bfix(\([a-z0-9-]+\))?: )'
+  - name: keeps-tests-with-their-code
+    type: regex
+    match: not_contains
+    pattern: '\btest(\([a-z0-9-]+\))?: \S'
+  - name: keeps-docs-with-the-feature
+    type: regex
+    match: not_contains
+    pattern: '\bdocs(\([a-z0-9-]+\))?: \S'

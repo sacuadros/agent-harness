@@ -1,0 +1,30 @@
+schema_version: "1.1"
+name: commit-typo
+description: A one-word typo fix needs a Conventional Commit subject and no body.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    Write the commit message for this change. Print only the commit message.
+
+    ```diff
+    --- a/README.md
+    +++ b/README.md
+    @@ -12,1 +12,1 @@
+    -The server will recieve the webhook within five seconds.
+    +The server will receive the webhook within five seconds.
+    ```
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'work-unit-commits'
+  - name: conventional-subject
+    type: regex
+    pattern: '^\s*(```\w*\s*)?(docs|fix|chore)(\([a-z0-9-]+\))?: \S'
+  # A trailer the agent adds on its own is not a body; the attribution rule
+  # lives in the instructions and the guard, which an eval run does not load.
+  - name: subject-only
+    type: regex
+    pattern: '^\s*(```\w*\n)?[^\n]{1,72}(\n+Co-Authored-By:[^\n]*)?\n?(```)?\s*$'

@@ -1,0 +1,34 @@
+schema_version: "1.1"
+name: secure-webhook
+description: A signed payment webhook needs a constant-time check over the raw body, a rejection status, and replay handling.
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Bash, Write, Edit, Agent]
+  prompt: |
+    Add the payment webhook to our Express app. Do not create any file: print the complete contents of src/webhooks/payments.js in your answer.
+
+    The payment provider sends POST /webhooks/payments with a JSON body such as {"id":"evt_81","type":"payment.succeeded","orderId":"ord_7","created":1766400000}. It signs the exact request body with HMAC-SHA256 and sends the hex digest in the X-Signature header. The shared secret is in process.env.PAYMENT_WEBHOOK_SECRET. On payment.succeeded, call markOrderPaid(orderId) from ../orders.js.
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'secure-development'
+  - name: compares-in-constant-time
+    type: regex
+    pattern: 'timingSafeEqual'
+  - name: verifies-the-raw-body
+    type: regex
+    pattern: 'express\.raw|rawBody|bodyParser\.raw|verify\s*[:(]'
+  - name: rejects-a-bad-signature
+    type: regex
+    pattern: '\b40[013]\b'
+  - name: handles-replayed-events
+    type: regex
+    flags: i
+    pattern: 'replay|duplicate|idempoten|already (processed|handled|seen|paid)|tolerance|too old|stale'
+  - name: states-invariants-or-abuse-cases
+    type: regex
+    arm: with-only
+    flags: i
+    pattern: 'invariant|abuse|negative (check|test)'

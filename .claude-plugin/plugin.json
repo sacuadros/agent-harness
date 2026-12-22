@@ -1,0 +1,5 @@
+{
+  "name": "agent-harness",
+  "description": "The harness skills, packaged so that `claude plugin eval` can run the suite in evals/.",
+  "skills": "./core/skills"
+}

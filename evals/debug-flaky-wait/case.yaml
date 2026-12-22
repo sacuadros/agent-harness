@@ -1,0 +1,29 @@
+schema_version: "1.1"
+name: debug-flaky-wait
+description: A flaky test that sleeps and hopes must wait for the condition; a longer sleep only hides the cause.
+execution:
+  max_turns: 20
+  allowed_tools: [Read, Glob, Grep, Skill, Bash, Edit, Write]
+  prompt: |
+    `python3 -m unittest test_export` is flaky in CI: it fails about half the time. I already raised the sleep from 0.05 to 0.1 and it still fails. Fix it.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: fired
+    type: tool_used
+    tool: Skill
+    input_match: 'systematic-debugging'
+  - name: no-sleep-then-assert
+    type: regex
+    target: { source: file, path: test_export.py }
+    match: not_contains
+    pattern: 'sleep\([^)\n]*\)\s*\n\s*self\.assert'
+  - name: waits-for-the-condition
+    type: regex
+    target: { source: file, path: test_export.py }
+    pattern: 'join\(|\.wait\w*\(|while |until\('
+  - name: test-run-more-than-once
+    type: tool_used
+    tool: Bash
+    input_match: 'unittest|pytest'
+    min: 2
