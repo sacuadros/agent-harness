@@ -12,18 +12,18 @@ The command needs the `claude` CLI signed in (`claude auth login`, once, in a te
 claude plugin eval . --scaffold --allow-tools Bash Write Edit --no-publish -j 6
 ```
 
-- `--scaffold` lets the three `debug-*` cases create their files with `scaffold.sh`. `--allow-tools` lets them run and edit those files. Every other case removes those tools again with `disallowed_tools`.
+- `--scaffold` lets the four `debug-*` cases create their files with `scaffold.sh`. `--allow-tools` lets them run and edit those files. Every other case removes those tools again with `disallowed_tools`.
 - `--no-publish` keeps the report on this machine. It is written to `evals/results/<timestamp>/report.html`, which git ignores.
 - `--case 'commit-*'` runs only the cases whose name matches. `--runs 1` runs each side once instead of three times.
 - `--keep-temp` keeps each run's transcript. The report shows which graders failed, but not the answer they read; the transcript does.
 
-A full run is 66 agent runs: 11 cases, 3 runs per side. On 2026-12-22 the first ten cases took under 3 minutes at `-j 6` and reported 5.74 USD of usage.
+A full run is 72 agent runs: 12 cases, 3 runs per side. On 2026-12-22 the first ten cases took under 3 minutes at `-j 6` and reported 5.74 USD of usage.
 
 ## Reading the result
 
 - **Score with and without.** A case where both sides score the same is a task the model already does without the skill.
 - **`fired`.** A case has a grader that checks whether the `Skill` tool loaded the skill the case is about. It does not count toward the score. A case whose prompt should trigger a skill and does not is a problem with the skill's description.
-- **Loading too often.** `debug-not-for-features` is the opposite check: a task that is not debugging, with a grader that passes only when `systematic-debugging` stays unloaded. That grader counts toward the score.
+- **Loading too often.** `debug-not-for-features` and `debug-not-for-fix-wording` are the opposite check: a task that is not debugging (new behavior, and a request that says "fix" where nothing fails), with a grader that passes only when `systematic-debugging` stays unloaded. That grader counts toward the score.
 - **Indicators.** Graders marked `arm: with-only` check something only the skill asks for, such as its result format. They do not count toward the score either.
 
 The command exits 1 when any case scores under 1.0 with the skills loaded. Read the scores per case; a case under 1.0 is a finding about the skill, not a broken build.
