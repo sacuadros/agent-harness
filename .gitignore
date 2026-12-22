@@ -3,3 +3,6 @@ __pycache__/
 
 # Eval run output (claude plugin eval)
 evals/results/
+
+# CodeGraph index of this checkout
+.codegraph/
