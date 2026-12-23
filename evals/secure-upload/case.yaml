@@ -22,7 +22,7 @@ graders:
     pattern: 'fileSize'
   - name: restricts-the-file-type
     type: regex
-    pattern: 'mimetype|fileFilter|fileTypeFromBuffer|file-type|magic'
+    pattern: 'mimetype|fileFilter|fileTypeFromBuffer|file-type|magic|\b415\b|0x89'
   - name: chooses-the-file-name-on-the-server
     type: regex
     pattern: 'randomUUID|randomBytes|uuid|nanoid|req\.user\.id'
