@@ -810,6 +810,16 @@ class Subagents(unittest.TestCase):
 
     def test_claude_subagents_cannot_spawn_subagents(self):
         settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
+    def test_reviewer_effort_does_not_follow_the_session(self):
+        # Claude sessions start at medium effort on Opus 5.6 and Sonnet 5.6; the Critical review stays at high in both agents.
+        head = (self.home / '.claude/agents/independent-reviewer.md').read_text(encoding='utf-8').split('\n---\n')[0]
+        self.assertIn('\neffort: high', head)
+        codex = tomllib.loads((self.home / '.codex/agents/independent-reviewer.toml').read_text(encoding='utf-8'))
+        self.assertEqual(codex['model_reasoning_effort'], 'high')
+        for name in ('implementation-worker', 'test-runner'):
+            head = (self.home / f'.claude/agents/{name}.md').read_text(encoding='utf-8').split('\n---\n')[0]
+            self.assertNotIn('\neffort:', head, name)
+
         self.assertEqual(settings['env']['CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH'], '1')
 
     def test_only_test_runner_starts_without_claude_md(self):

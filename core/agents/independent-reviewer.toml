@@ -12,6 +12,7 @@ Return: a verdict per requirement (met, unmet, or unverified), findings ordered 
 [claude]
 description = "Proactive fresh-review role for a completed Critical diff when permitted and useful, or for Standard assurance when evidence warrants it. Do not duplicate a review owned by another skill or plugin."
 model = "opus"
+effort = "high"  # sessions start at medium on Opus 5.6
 tools = "Read, Grep, Glob, Bash"
 vars = { lead = "main session" }
 

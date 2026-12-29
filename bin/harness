@@ -139,6 +139,8 @@ def claude_subagent(source, spec):
         lines.append(f'tools: {spec["tools"]}')
     if spec.get('omit_claude_md'):  # starts without the user, project, and local CLAUDE.md (Claude Code 2.1.271+)
         lines.append('omitClaudeMd: true')
+    if 'effort' in spec:  # without it the subagent runs at the session's effort
+        lines.append(f'effort: {spec["effort"]}')
     return '\n'.join(lines) + f'\n---\n\n{fill(source["prompt"], spec)}'
 
 
