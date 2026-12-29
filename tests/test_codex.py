@@ -108,9 +108,43 @@ class CodexOnly(unittest.TestCase):
         config.write_text(output, encoding='utf-8')
         self.assertEqual(configure(self.home).decode(), output)
         for mine in ('[features]\nomit_skill_descriptions = true\n', 'features.multi_agent = true\n'):
+            mine = 'approvals_reviewer = "user"\n\n' + mine
             with self.subTest(mine=mine):  # the user's own choice, and a layout this cannot edit, stay
                 config.write_text(mine, encoding='utf-8')
                 self.assertEqual(configure(self.home).decode(), mine)
+
+    def test_sends_approvals_to_the_user_unless_the_user_chose_a_reviewer(self):
+        # Without the key, Codex 0.180.0+ lets its automatic reviewer answer the prompts of the harness rules.
+        configure = runpy.run_path(str(HARNESS))['codex_config']
+        config = self.home / '.codex/config.toml'
+        config.parent.mkdir()
+        for before in ('', 'model = "mine"\n', '[agents]\nenabled = true\n',
+                       'notes = """\n[not a table]\n"""\n\n[agents]\nenabled = true\n'):
+            with self.subTest(before=before):
+                config.write_text(before, encoding='utf-8')
+                output = configure(self.home).decode()
+                data = tomllib.loads(output)
+                self.assertEqual(data['approvals_reviewer'], 'user')
+                self.assertEqual({key: data[key] for key in tomllib.loads(before)}, tomllib.loads(before))
+                config.write_text(output, encoding='utf-8')
+                self.assertEqual(configure(self.home).decode(), output)
+        config.write_text('approvals_reviewer = "auto_review"\n', encoding='utf-8')
+        self.assertEqual(tomllib.loads(configure(self.home).decode())['approvals_reviewer'], 'auto_review')
+
+    def test_an_engram_entry_it_cannot_edit_does_not_lose_the_reviewer(self):
+        configure = runpy.run_path(str(HARNESS))['codex_config']
+        config = self.home / '.codex/config.toml'
+        config.parent.mkdir()
+        (self.home / '.agent-harness').mkdir()
+        for cloud in ('', 'engram_cloud_server = "https://engram.example"\n'):
+            (self.home / '.agent-harness/config.toml').write_text(cloud, encoding='utf-8')
+            for before in ('mcp_servers.engram.command = "engram"\n',
+                           '[mcp_servers]\nengram = { command = "engram", args = ["mcp"] }\n'):
+                with self.subTest(before=before, cloud=cloud):
+                    config.write_text(before, encoding='utf-8')
+                    data = tomllib.loads(configure(self.home).decode())
+                    self.assertEqual(data['approvals_reviewer'], 'user')
+                    self.assertEqual(data['mcp_servers']['engram']['command'], 'engram')
 
     def test_registers_missing_local_mcp_servers_and_preserves_user_entries(self):
         configure = runpy.run_path(str(HARNESS))['codex_config']
@@ -133,7 +167,7 @@ class CodexOnly(unittest.TestCase):
         config.write_text('model = "mine"\n', encoding='utf-8')
         with mock.patch('shutil.which', return_value=None):
             self.assertEqual(configure(self.home, register=True).decode(),
-                             'model = "mine"\n\n[features]\nomit_skill_descriptions = false\n')
+                             'model = "mine"\napprovals_reviewer = "user"\n\n[features]\nomit_skill_descriptions = false\n')
 
     def test_runtime_hook_assessment_uses_effective_metadata(self):
         assess = runpy.run_path(str(HARNESS))['codex_hook_findings']
@@ -176,7 +210,8 @@ for line in sys.stdin:
         pathlib.Path(sys.argv[2]).write_text(json.dumps(methods))
         if sys.argv[1] == 'hang_config': time.sleep(60)
         response = {'result': {'config': {'approval_policy': 'on-request', 'approvals_reviewer': 'user',
-                                          'other_config': 'secret_sentinel'}}}
+                                          # a config with many trusted projects answers with one line over 64 KB
+                                          'other_config': 'secret_sentinel' * 10000}}}
     else: continue
     print(json.dumps({'id': request['id'], **response}), flush=True)
 ''', encoding='utf-8')
@@ -226,7 +261,7 @@ for line in sys.stdin:
                      'matcher': entry.get('matcher'), 'command': handler['command'],
                      'enabled': True, 'trustStatus': 'trusted'}
                     for event, entries in desired.items() for entry in entries for handler in entry['hooks']]
-        reply = {'data': [{'hooks': metadata, 'warnings': [], 'errors': []}], 'approval': {}}
+        reply = {'data': [{'hooks': metadata, 'warnings': [], 'errors': []}], 'approval': {'approvals_reviewer': 'user'}}
         with mock.patch.dict(diagnose.__globals__, {'query_codex_hooks': lambda home, **kwargs: reply}), \
                 mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, '{"zstd": false}', '')):
             issues = diagnose(self.home)
@@ -247,8 +282,12 @@ for line in sys.stdin:
         hooks = self.home / '.codex' / 'hooks.json'
         hooks.parent.mkdir()
         hooks.write_text('{"hooks": {}}', encoding='utf-8')
+        reviewer = ('Codex commit approval requires the user reviewer: set approvals_reviewer = "user" in '
+                            '~/.codex/config.toml (install adds it when the key is missing)')
         cases = [
-            ({'approvals_reviewer': 'auto_review'}, 'Codex commit approval requires the user reviewer'),
+            ({'approvals_reviewer': 'auto_review'}, reviewer),
+            ({'approval_policy': 'on-request', 'approvals_reviewer': None},  # Codex 0.180.0+ picks its own reviewer
+             reviewer),
             ({'approval_policy': 'never'}, 'Codex command rule prompts are disabled'),
             ({'approval_policy': {'granular': {'rules': False}}}, 'Codex command rule prompts are disabled'),
             ({'approval_policy': {'granular': {'rules': True}}, 'approvals_reviewer': 'user'}, None),

@@ -358,6 +358,21 @@ def table_value(text, path, key, value):
     raise ValueError(f'cannot parse managed TOML field {key}')
 
 
+def top_level_value(text, key, value):
+    """Add a top-level TOML assignment the text does not have, right before its first table."""
+    cut = len(text)
+    for header in re.finditer(r'^[ \t]*\[', text, re.M):
+        try:
+            tomllib.loads(text[:header.start()])  # a `[` inside a multi-line string or array fails here
+        except ValueError:
+            continue
+        cut = header.start()
+        break
+    head = text[:cut].rstrip('\n')
+    return ((head + '\n' if head else '') + f'{toml_key(key)} = {toml_literal(value)}\n'
+            + ('\n' if cut < len(text) else '') + text[cut:])
+
+
 def cli_argv(name, *args):
     """Resolve upstream CLIs, including npm's Windows batch entry points."""
     command = shutil.which(name)
@@ -394,7 +409,10 @@ def codex_config(home, register=False):
                 raise ValueError(f'invalid env_vars for MCP server {server}')
             present = {v if isinstance(v, str) else v.get('name') for v in current}
             if missing := [name for name in names if name not in present]:
-                text = table_value(text, ('mcp_servers', server), 'env_vars', current + missing)
+                try:
+                    text = table_value(text, ('mcp_servers', server), 'env_vars', current + missing)
+                except ValueError:
+                    pass  # a dotted or inline server this cannot edit stays as the user wrote it
     # Codex hands its whole environment to shell commands; keep the secrets meant only for MCP servers out.
     secrets = [n for server, names in PERMISSIONS['codex']['pass_env'].items()
                if tomllib.loads(text).get('mcp_servers', {}).get(server, {}).get('command') for n in names]
@@ -431,17 +449,7 @@ def codex_config(home, register=False):
         try:
             candidate = text
             if 'default_permissions' not in current:
-                cut = len(text)
-                for header in re.finditer(r'^[ \t]*\[', text, re.M):
-                    try:
-                        tomllib.loads(text[:header.start()])  # a `[` inside a multi-line string or array fails here
-                    except ValueError:
-                        continue
-                    cut = header.start()
-                    break
-                head = text[:cut].rstrip('\n')
-                candidate = ((head + '\n' if head else '') + 'default_permissions = "harness"\n'
-                             + ('\n' if cut < len(text) else '') + text[cut:])
+                candidate = top_level_value(text, 'default_permissions', 'harness')
             profile = PERMISSIONS['codex']['profile']
             mine = current.get('permissions', {}).get('harness', {})
             for key in ('description', 'extends'):
@@ -455,6 +463,9 @@ def codex_config(home, register=False):
             text = candidate
         except (ValueError, AttributeError):
             pass  # an inline or dotted profile this cannot edit stays as the user wrote it
+    if 'approvals_reviewer' not in current:
+        # Codex 0.180.0+ sends the prompts of codex.rules (commit, SSH, PR, deploy) to an automatic reviewer when unset.
+        text = top_level_value(text, 'approvals_reviewer', 'user')
     features = tomllib.loads(text).get('features', {})
     if isinstance(features, dict) and 'omit_skill_descriptions' not in features:
         # Codex 0.176.0+ lists skills by name only, and the harness skills load on their descriptions.
@@ -464,8 +475,14 @@ def codex_config(home, register=False):
             pass  # a dotted or inline `features` this cannot edit stays as the user wrote it
     cloud = engram_cloud_env(home)
     if tomllib.loads(text).get('mcp_servers', {}).get('engram', {}).get('command'):
-        for key in ENGRAM_CLOUD_KEYS:
-            text = table_value(text, ('mcp_servers', 'engram', 'env'), key, cloud.get(key))
+        try:
+            candidate = text
+            for key in ENGRAM_CLOUD_KEYS:
+                candidate = table_value(candidate, ('mcp_servers', 'engram', 'env'), key, cloud.get(key))
+            tomllib.loads(candidate)  # a new table cannot extend an inline server
+            text = candidate
+        except ValueError:
+            pass  # that layout stays as the user wrote it
     tomllib.loads(text)  # never write a config Codex could not read
     return text.encode()
 
@@ -769,8 +786,7 @@ def outputs(home, agent=None, agents=None):
             files[f'{folder}/{script}'] = (HOOKS / script).read_bytes()
     if 'codex' in agents:
         files[RULES] = codex_rules(home)
-    if standalone or ('codex' in agents and (home / CODEX_CONFIG).is_file()):
-        try:
+        try:  # also on a PC without the file: the rules above need the user as reviewer
             files[CODEX_CONFIG] = codex_config(home, register=standalone)
         except ValueError:
             pass  # unparseable config: `check` reports it as invalid
@@ -1257,9 +1273,9 @@ def query_codex_hooks(home, command=None, timeout=12, *, check_approvals=False):
             def receive(identifier):
                 nonlocal consumed
                 while True:
-                    line = process.stdout.readline(65537)
+                    line = process.stdout.readline(1048577)  # config/read lists every trusted project on one line
                     consumed += len(line)
-                    if not line or len(line) > 65536 or consumed > 1048576:
+                    if not line or consumed > 1048576:
                         raise RuntimeError('Codex hook API returned no bounded response')
                     response = json.loads(line)
                     if response.get('id') == identifier:
@@ -1377,7 +1393,7 @@ def codex_runtime_findings(home):
             findings.append('Codex compressed transcript checks unavailable; configure Python 3.14 or newer')
     except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         findings.append('Codex configuration or hook Python could not be verified; inspect config and interpreter')
-    findings += untrusted_codex_hooks(home, check_approvals=True)
+    findings += untrusted_codex_hooks(home)
     return findings
 
 
@@ -1387,13 +1403,14 @@ def codex_approval_finding(config):
     policy = config.get('approval_policy')
     if policy == 'never' or isinstance(policy, dict) and policy.get('granular', {}).get('rules') is not True:
         return 'Codex command rule prompts are disabled'
-    if config.get('approvals_reviewer') not in (None, 'user'):
-        return 'Codex commit approval requires the user reviewer'
+    if config.get('approvals_reviewer') != 'user':  # unset: Codex 0.180.0+ may choose its automatic reviewer
+        return ('Codex commit approval requires the user reviewer: set approvals_reviewer = "user" in '
+                '~/.codex/config.toml (install adds it when the key is missing)')
     return None
 
 
-def untrusted_codex_hooks(home, *, check_approvals=False):
-    """Effective hook readiness from Codex, including modified/disabled/unknown states."""
+def untrusted_codex_hooks(home):
+    """Effective hook and approval readiness from Codex, including modified/disabled/unknown states."""
     hooks = home / HOOK_CONFIGS['codex']
     if not hooks.is_file():
         return []  # structural check reports the missing file
@@ -1401,8 +1418,8 @@ def untrusted_codex_hooks(home, *, check_approvals=False):
     try:
         installed = json.loads(hooks.read_text(encoding='utf-8')).get('hooks', {})
         expected = {event: [entry for entry in entries if hook_key(entry)] for event, entries in installed.items()}
-        reported = query_codex_hooks(home, check_approvals=check_approvals)
-        if check_approvals and (approval := codex_approval_finding(reported.get('approval'))):
+        reported = query_codex_hooks(home, check_approvals=True)
+        if approval := codex_approval_finding(reported.get('approval')):
             findings.append(approval)
         items = reported.get('data')
         if not isinstance(items, list) or not items:

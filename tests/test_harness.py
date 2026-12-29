@@ -63,6 +63,8 @@ def renders():
 
 # Every Codex config the harness writes ends with this unless the user set the key (Codex 0.176.0+ lists skills by name only).
 SKILL_LIST = '\n[features]\nomit_skill_descriptions = false\n'
+# And it names the user as reviewer unless the user set the key (Codex 0.180.0+ picks an automatic one).
+REVIEWER = 'approvals_reviewer = "user"\n'
 
 
 class SliceFlowPacing(unittest.TestCase):
@@ -808,8 +810,6 @@ class Subagents(unittest.TestCase):
             self.assertIn('model_reasoning_effort', agent, name)
         self.assertIn('model', tomllib.loads((self.home / '.codex/agents/test-runner.toml').read_text(encoding='utf-8')))
 
-    def test_claude_subagents_cannot_spawn_subagents(self):
-        settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
     def test_reviewer_effort_does_not_follow_the_session(self):
         # Claude sessions start at medium effort on Opus 5.6 and Sonnet 5.6; the Critical review stays at high in both agents.
         head = (self.home / '.claude/agents/independent-reviewer.md').read_text(encoding='utf-8').split('\n---\n')[0]
@@ -820,6 +820,8 @@ class Subagents(unittest.TestCase):
             head = (self.home / f'.claude/agents/{name}.md').read_text(encoding='utf-8').split('\n---\n')[0]
             self.assertNotIn('\neffort:', head, name)
 
+    def test_claude_subagents_cannot_spawn_subagents(self):
+        settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
         self.assertEqual(settings['env']['CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH'], '1')
 
     def test_only_test_runner_starts_without_claude_md(self):
@@ -2197,6 +2199,19 @@ class Doctor(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.env = {**os.environ, 'PATH': os.pathsep.join(['/usr/bin', '/bin'])}
 
+    def test_doctor_reports_codex_approvals_that_can_skip_the_user(self):
+        harness('install', '--agents', 'codex', '--home', str(self.home))
+        module = load_harness()
+        for approval, reported in (({'approval_policy': 'on-request', 'approvals_reviewer': None}, True),
+                                   ({'approval_policy': 'on-request', 'approvals_reviewer': 'user'}, False)):
+            reply = {'data': [{'hooks': []}], 'approval': approval}
+            out = io.StringIO()
+            with self.subTest(approval=approval), mock.patch.dict(os.environ, self.env), \
+                    mock.patch.object(module, 'query_codex_hooks', lambda home, **kwargs: reply), \
+                    contextlib.redirect_stdout(out):
+                module.doctor(self.home)
+            self.assertEqual('Codex commit approval requires the user reviewer' in out.getvalue(), reported, out.getvalue())
+
     def doctor(self, **env):
         result = subprocess.run([sys.executable, str(HARNESS), 'doctor', '--home', str(self.home)],
                                 capture_output=True, encoding='utf-8', env={**self.env, **env})
@@ -2527,7 +2542,7 @@ class Secrets(unittest.TestCase):
         self.assertIn('no changes', harness('install', '--home', str(self.home)))
 
     def test_codex_profile_already_in_place_is_left_alone(self):
-        before = ('default_permissions = "harness"\nmodel = "x"\n\n'
+        before = ('default_permissions = "harness"\nmodel = "x"\n' + REVIEWER + '\n'
                   '[permissions.harness]\ndescription = "Workspace writes with credential stores denied (agent-harness)."\n'
                   'extends = ":workspace"\n\n[permissions.harness.filesystem]\n'
                   '"~/.aws" = "deny"\n"~/.gnupg" = "deny"\n"~/.netrc" = "deny"\n\n'
@@ -2574,7 +2589,7 @@ class Secrets(unittest.TestCase):
 
     def test_codex_filters_match_names_ignoring_case(self):
         # Codex matches filter patterns case-insensitively and rejects keys that differ only in case.
-        before = ('[mcp_servers.engram]\ncommand = "engram"\nenv_vars = ["ENGRAM_CLOUD_TOKEN"]\n\n'
+        before = (REVIEWER + '\n[mcp_servers.engram]\ncommand = "engram"\nenv_vars = ["ENGRAM_CLOUD_TOKEN"]\n\n'
                   '[shell_environment_policy.filters]\nengram_cloud_token = "exclude"\n')
         config = self.codex_config(before)
         harness('install', '--home', str(self.home))
@@ -2681,7 +2696,7 @@ class Secrets(unittest.TestCase):
                           'ENGRAM_CLOUD_TOKEN = "s3cr3t"\n\n[agents]\nenabled = true\n', encoding='utf-8', newline='\n')
         harness('install', '--home', str(self.home))
         self.assertEqual(config.read_text(encoding='utf-8'),
-                         '[mcp_servers.engram.env]\nOTHER = "1"\n\n[agents]\nenabled = true\n' + SKILL_LIST)
+                         REVIEWER + '\n[mcp_servers.engram.env]\nOTHER = "1"\n\n[agents]\nenabled = true\n' + SKILL_LIST)
 
 
 class Plugins(unittest.TestCase):
@@ -2695,7 +2710,7 @@ class Plugins(unittest.TestCase):
         settings.write_text(json.dumps({'enabledPlugins': plugins}), encoding='utf-8', newline='\n')
         config = self.home / '.codex' / 'config.toml'
         config.parent.mkdir(parents=True)
-        before = 'model = "x"\n\n[plugins."superpowers@openai-curated"]\nenabled = true\n'
+        before = 'model = "x"\n' + REVIEWER + '\n[plugins."superpowers@openai-curated"]\nenabled = true\n'
         config.write_text(before, encoding='utf-8', newline='\n')
         harness('install', '--home', str(self.home))
         self.assertEqual(json.loads(settings.read_text(encoding='utf-8'))['enabledPlugins'], plugins)
@@ -2707,12 +2722,19 @@ class Plugins(unittest.TestCase):
             self.assertTrue((self.home / agent_dir / 'skills' / 'systematic-debugging' / 'SKILL.md').is_file())
         self.assertIn('core/skills/systematic-debugging', (REPO / 'NOTICE').read_text(encoding='utf-8'))
 
+    def test_a_pc_without_a_codex_config_gets_one_that_names_the_user_as_reviewer(self):
+        harness('install', '--agents', 'codex', '--home', str(self.home))
+        self.assertEqual((self.home / '.codex/config.toml').read_text(encoding='utf-8'), REVIEWER + SKILL_LIST)
+        other = Path(tempfile.mkdtemp())
+        harness('install', '--agents', 'claude', '--home', str(other))
+        self.assertFalse((other / '.codex/config.toml').exists())
+
     def test_codex_config_without_the_plugin_is_left_alone(self):
         config = self.home / '.codex' / 'config.toml'
         config.parent.mkdir(parents=True)
         config.write_text('model = "x"\n', encoding='utf-8', newline='\n')
         harness('install', '--home', str(self.home))
-        self.assertEqual(config.read_text(encoding='utf-8'), 'model = "x"\n' + SKILL_LIST)
+        self.assertEqual(config.read_text(encoding='utf-8'), 'model = "x"\n' + REVIEWER + SKILL_LIST)
 
 
 class Check(unittest.TestCase):
