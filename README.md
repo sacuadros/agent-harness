@@ -39,12 +39,12 @@ Copilot in VS Code currently receives `~/.agents/skills` through its default ski
 - **CodeGraph is a recommendation.** The instructions suggest querying CodeGraph before broad searches in an indexed repository, but no hook denies a search. A hook that did so was removed for all three agents because each denied call costs a retry.
 - **Evidence gate** (`core/hooks/enforce_memory_graph.py`, `evidence` mode) in Claude Code, Codex, and Copilot. A turn that edited code and afterwards ran no subagent and no command that can fail is asked once to run the focused check or explain why none applies. Read-only commands such as `ls`, `cat`, or `git status` do not count. It does not verify that the command is a test, and edits made through the shell go unseen. The same hook checks the closing `Risk:` line against the paths the turn edited. The line is asked for only when the change touches a risk item: after an edit under a path for secrets, authentication, payments, migrations, or deploy config, a missing line or `Risk: none` is blocked once. That check reads names, not content. It takes the final message from the Stop payload in Claude Code and Codex, and from the transcript in Copilot, whose payload has none. Copilot's hooks use its camelCase events (`preToolUse`, `agentStop`). Copilot runs one hook before a tool call (`harness_guards.py bash --copilot`, which checks the command and backs up an edited global config file) and none after it, because on Windows every hook starts its own shell. Its `matcher` skips the tools the guard has nothing to check in (reads, searches, web fetches, questions to the user, the todo list, and subagent launches); any other tool, known or new, still starts it. The gate reads the Copilot harness's runtime tool names (`bash`, `apply_patch`); before that, it could not read `apply_patch` and never blocked in VS Code. A block in a live VS Code session has not been observed yet. Rationale and design: [`docs/methodology.md`](docs/methodology.md).
 - **Context7 for library code.** Every agent's instructions say to read current documentation through Context7 when it is unsure the API is current for the version in use, and to say so when Context7 is unavailable. `install` adds the server to Copilot's `~/.copilot/mcp-config.json` when none is present, and `doctor` reports a Codex or Copilot setup without it. Claude Code is not checked, because it receives Context7 as a claude.ai connector that no local file shows. No hook enforces this rule.
-- **Inline by default.** The agent uses a subagent only when it clearly pays: a wide read-only search, long or noisy checks, independent units of work on separate files, or the independent review of a Critical change.
+- **Inline by default.** The agent uses a subagent only when it clearly pays: a wide read-only search, long or noisy checks, independent units of work on separate files, or the independent review of a Critical change. The reviewer runs at high effort in Claude Code and Codex, whatever level the session uses.
 
 ## Requirements
 
 - macOS, Linux, or Windows 10/11 (native, not WSL).
-- Git and Python 3.11 or newer. Python 3.14 enables the Codex compressed-transcript checks; older versions skip them.
+- Git and Python 3.11 or newer. Python 3.14 enables the Codex compressed-transcript checks; older versions skip them. If `python3` on the PATH is older than 3.11, `bin/harness` stops and says so: run it with a newer interpreter (`/opt/homebrew/bin/python3 bin/harness install`) and set `python` in the [per-machine settings](#per-machine-settings), so that the hooks do not depend on the PATH of the session that ran `install`.
 - Claude Code 2.1.319 or newer. Older versions let a failing guard through and have known permission and sandbox bypasses.
 - The agents you use, installed and signed in.
 - [Engram](https://github.com/Gentleman-Programming/engram) and [CodeGraph](https://github.com/colbymchenry/codegraph), which the rules expect. Engram cloud sync is optional.
@@ -81,7 +81,7 @@ On Windows, prefix every `bin/harness` command in this README with `py -3`.
 
 ### After the first install
 
-- **Codex** asks you to trust new hooks the first time it sees them. Approve them once in the Codex app. `bin/harness doctor` lists any harness hooks Codex has not trusted yet.
+- **Codex** asks you to trust new hooks the first time it sees them. Approve them once in the Codex app. `bin/harness doctor` lists any harness hooks Codex has not trusted yet. Keep every Codex on the machine current (app, CLI, and VS Code extension): an approval given in the app was not recognized by CLI 0.163.0 or by the extension's 0.171 alpha, and Codex does not run a hook it does not trust.
 - **The Claude app's Code tab** runs Claude Code on the same `~/.claude` (rules, skills, subagents, hooks, MCP servers), so one install covers both. The app ships its own Claude Code version, which may differ from the `claude` CLI that `doctor` checks.
 - **Copilot in VS Code** runs the harness hooks in its Copilot harness, the default since VS Code 1.143. `doctor` still reports execution as unverified until you check a disposable Copilot session's agent debug logs, because a configured hook file alone does not prove that VS Code ran it.
 
@@ -120,7 +120,7 @@ instructions = "lean"                                 # how much is always loade
 
 ### Instructions: full or lean
 
-`instructions` decides how much text every session loads on this PC. `full` is the default: about 11,400 characters of rules and workflow. `lean` is about 2,200: it describes the user and the environment (language, what waits for approval, the remote boundary, what the hooks deny and block, the `Risk:` line) and leaves the method to the model. The guards, the hooks, and the skills are the same in both. Run `install` after changing it; until then `check` reports drift. `bin/harness render <agent> --lean` prints it. `lean` is an experiment for frontier models; [`docs/probes.md`](docs/probes.md) says how to compare the two.
+`instructions` decides how much text every session loads on this PC. `full` is the default: about 11,500 characters of rules and workflow. `lean` is about 2,300: it describes the user and the environment (language, what waits for approval, the remote boundary, what the hooks deny and block, the `Risk:` line) and leaves the method to the model. The guards, the hooks, and the skills are the same in both. Run `install` after changing it; until then `check` reports drift. `bin/harness render <agent> --lean` prints it. `lean` is an experiment for frontier models; [`docs/probes.md`](docs/probes.md) says how to compare the two.
 
 ### Planning flow: slices or OpenSpec
 
@@ -235,6 +235,8 @@ Releases are git tags in SemVer, starting at `v1.0.0`. The commit types decide t
 
 Before `install` replaces or retires a file, it copies it to `~/.agent-harness/backups/<timestamp>/`, keeping its path relative to your home, and writes a `manifest.json` that also lists the files it created.
 
+If a path it writes, or a folder above it, is a link to a missing path (such as a dotfiles volume that is not mounted), `install` names the link, writes nothing, and exits with status 1. `--dry-run` does the same. Restore the target or remove the link, then run it again.
+
 - **Restore:** `bin/harness restore <timestamp>` undoes a whole install. Anything it removes moves to a `<timestamp>-before-restore` folder.
 - **Not restored:** `~/.claude.json` and the Engram MCP entry. Backups that predate the manifest must be copied back by hand.
 - **Codex:** after a restore that touches `~/.codex/hooks.json`, trust the hooks again with `/hooks`.
@@ -281,7 +283,7 @@ Uninstalling moves the agent's instructions, skills, and subagents to a backup f
 After editing, run the tests and reinstall:
 
 ```bash
-python3 -m unittest tests.test_harness
+python3 -m unittest discover -s tests
 bin/harness install
 ```
 
