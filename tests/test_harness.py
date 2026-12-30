@@ -664,6 +664,23 @@ class Install(unittest.TestCase):
         self.assertEqual([b.read_text(encoding='utf-8') for b in backups], ['hand edit\n'])
         self.assertEqual(installed.read_text(encoding='utf-8'), harness('render', 'claude'))
 
+    @unittest.skipIf(os.name == 'nt', 'symlinks need a privilege on Windows')
+    def test_a_link_to_nowhere_stops_the_install_before_it_writes(self):
+        # a managed file, a folder above it, and the harness's own state
+        paths = ('.codex/config.toml', '.claude', '.agent-harness', '.agent-harness/backups', '.agent-harness/agents',
+                 '.agent-harness/installed.json', '.agent-harness/version')
+        for rel, extra in [(rel, extra) for rel in paths for extra in ([], ['--dry-run'])]:
+            with self.subTest(rel, extra=extra):
+                home = Path(tempfile.mkdtemp())
+                (home / rel).parent.mkdir(exist_ok=True)
+                (home / rel).symlink_to(home / 'unmounted' / 'dotfile')
+                result = subprocess.run([sys.executable, str(REPO / 'bin' / 'harness'), 'install', '--home', str(home), *extra],
+                                        capture_output=True, encoding='utf-8')
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'{home / rel} is a link to a missing path', result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertEqual([p for p in home.rglob('*') if p.is_file()], [])
+
     def test_records_the_checkout_version(self):
         harness('install', '--home', str(self.home))
         described = subprocess.run(['git', '-C', str(REPO), 'describe', '--tags', '--always', '--dirty'],

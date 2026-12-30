@@ -910,6 +910,13 @@ def install(home, dry_run=False, agent=None, agents=None):
         journal(backup_dir, manifest, kind, rel)
 
     files = outputs(home, agent, agents)
+    # Writing through a link to a missing path can fail halfway, and its target may be a dotfiles volume that is not mounted.
+    written = [*(home / rel for rel in files), choice_file(home), record_file(home), version_file(home), backup_dir]
+    if broken := sorted({path for target in written for path in (target, *target.parents)
+                         if path.is_relative_to(home) and path.is_symlink() and not path.exists()}):
+        for path in broken:
+            print(f'{path} is a link to a missing path ({os.readlink(path)}); restore its target or remove the link', file=sys.stderr)
+        return 1
     for rel in stale(home, files, agent, agents):
         old = home / rel
         if old.exists():
