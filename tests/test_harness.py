@@ -2200,6 +2200,7 @@ class Doctor(unittest.TestCase):
         self.env = {**os.environ, 'PATH': os.pathsep.join(['/usr/bin', '/bin'])}
 
     def test_doctor_reports_codex_approvals_that_can_skip_the_user(self):
+        (self.home / '.codex').mkdir(exist_ok=True)  # `--agents` takes only an agent found on this PC
         harness('install', '--agents', 'codex', '--home', str(self.home))
         module = load_harness()
         for approval, reported in (({'approval_policy': 'on-request', 'approvals_reviewer': None}, True),
@@ -2723,9 +2724,11 @@ class Plugins(unittest.TestCase):
         self.assertIn('core/skills/systematic-debugging', (REPO / 'NOTICE').read_text(encoding='utf-8'))
 
     def test_a_pc_without_a_codex_config_gets_one_that_names_the_user_as_reviewer(self):
+        (self.home / '.codex').mkdir(exist_ok=True)  # `--agents` takes only an agent found on this PC
         harness('install', '--agents', 'codex', '--home', str(self.home))
         self.assertEqual((self.home / '.codex/config.toml').read_text(encoding='utf-8'), REVIEWER + SKILL_LIST)
         other = Path(tempfile.mkdtemp())
+        (other / '.claude.json').write_text('{}\n', encoding='utf-8', newline='\n')
         harness('install', '--agents', 'claude', '--home', str(other))
         self.assertFalse((other / '.codex/config.toml').exists())
 
