@@ -211,7 +211,7 @@ for line in sys.stdin:
         if sys.argv[1] == 'hang_config': time.sleep(60)
         response = {'result': {'config': {'approval_policy': 'on-request', 'approvals_reviewer': 'user',
                                           # a config with many trusted projects answers with one line over 64 KB
-                                          'other_config': 'secret_sentinel' * 10000}}}
+                                          'other_config': 'secret_sentinel' * (100000 if sys.argv[1] == 'huge' else 10000)}}}
     else: continue
     print(json.dumps({'id': request['id'], **response}), flush=True)
 ''', encoding='utf-8')
@@ -224,6 +224,7 @@ for line in sys.stdin:
         self.assertEqual(query(self.home, command=command('hang_config'), timeout=2, check_approvals=True),
                          {'data': []})
         self.assertEqual(json.loads(methods.read_text()), ['initialize', 'initialized', 'hooks/list', 'config/read'])
+        self.assertEqual(query(self.home, command=command('huge'), check_approvals=True), {'data': []})  # over 1 MiB
         with self.assertRaises(RuntimeError) as failed:
             query(self.home, command=command('error'))
         self.assertNotIn('secret_sentinel', str(failed.exception))
